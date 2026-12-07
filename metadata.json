@@ -1,0 +1,8 @@
+{
+  "name": "HealthTech V0.1.0 — Gestão Clínica Demonstrativa",
+  "description": "Plataforma SaaS modular demonstrativa para gestão de clínicas odontológicas, médicas e multidisciplinares (pacientes, agenda e prontuário básico).",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

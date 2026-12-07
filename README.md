@@ -1,11 +1,91 @@
-<div align="center">
+# HealthTech — Versão 0.12.9 (Central de Documentos — Pacote 019 Completo: Partes 1/2 e 2/2)
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+> **Aviso Importante**: Esta versão permanece **exclusivamente demonstrativa** (dados sintéticos, custo adicional **R$ 0,00**, sem serviços externos pagos, sem envio real de e-mails/mapas/XML, **sem Object Storage configurado, sem antimalware real, sem visualizador diagnóstico DICOM/PACS, sem assinatura eletrônica com validade jurídica nem homologação ANS/TISS, LGPD ou SBIS** e com `tissOfficialComplianceClaimed: false` e `xmlOfficialTransmissionEnabled: false`). O Pacote 019 — Parte 2/2 (`0.12.5` → `0.12.9`, `schemaVersion: 2.15.0 → 2.16.0` com migração não destrutiva e backup prévio obrigatório) amplia a **Central de Documentos (`/documentos`)** com gestão de arquivos clínicos e anexos binários pequenos em **IndexedDB** (jamais gravando binários grandes em `LocalStorage`, com limites configuráveis, validação por magic bytes e SHA-256), galeria de imagens do paciente (grade, visualização individual, comparação lado a lado e antes/depois, ajustes visuais não destrutivos com variantes derivadas e referências DICOM apenas em metadados), arquitetura de assinaturas eletrônicas demonstrativas (`"Assinatura demonstrativa — sem validade jurídica."`, bloqueio do responsável financeiro em TCLE e invalidação automática por aditivo), compartilhamento controlado sem URLs públicas permanentes, auditoria técnica append-only, políticas configuráveis de retenção, indicadores/alertas dinâmicos e backup/restore ciente de binários, preservando todos os módulos anteriores + 22 novos testes permanentes (**263 / 263 aprovados**); a **validação definitiva contra PostgreSQL 16 real (`npm run test:pg`, 9 testes)** permanece pendente de execução em ambiente externo com PostgreSQL (indisponível no AI Studio). Veja `docs/PROGRAMMER_HANDOFF.md`.
 
-  <h1>Built with AI Studio</h2>
+## Arquitetura e Tecnologias
+- **Frontend**: React 19, TypeScript, Tailwind CSS v4, React Router, Lucide React.
+- **Backend Local**: Node.js 22, TypeScript, Express (`server/src/`), `node:crypto` nativo (`scrypt`, `timingSafeEqual`, tokens opacos SHA-256), driver `pg` com SQL 100% parametrizado e carregamento nativo de `.env`/`.env.test` (`process.loadEnvFile`). Zero novas dependências npm adicionadas nos Pacotes 017, 018 e 019 (Partes 1/2 e 2/2).
+- **Banco Relacional Alvo**: PostgreSQL 16+ local (`docker-compose.yml` em `127.0.0.1:5432`, bancos separados `healthtech_dev` e `healthtech_test`, role `healthtech_app` sem `SUPERUSER`/`BYPASSRLS`, migrations `database/migrations/001` a `014` com `ENABLE + FORCE ROW LEVEL SECURITY`, `security_audit_events` e `document_audit_events` append-only, imutabilidade de `fee_calculation_records` e de `clinical_documents` finalizados, além de índices únicos antiduplicação).
+- **Modos de Persistência Explícitos**:
+  - `demo_local` (padrão zero-config no Preview via `LocalStorage` para metadados + `IndexedDB` `healthtech_demo_binaries_v1` exclusivamente para binários sintéticos leves de anexos, `schemaVersion: 2.16.0` com migração não destrutiva `2.15.0 → 2.16.0` precedida por backup obrigatório);
+  - `backend_dev` (desenvolvimento estritamente local em `127.0.0.1`, autenticação real via cookie `HttpOnly` `ht_session` + `X-CSRF-Token` em memória, sem fallback silencioso);
+  - `production` (bloqueia `LocalStorage` e bloqueia bypass de desenvolvimento/teste no servidor).
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+## Novidades do Pacote 018 (`0.11.0` → `0.11.9`)
+- **Correções da Auditoria (`0.11.0` — `018-A`)**: integração atômica Agenda ↔ reservas de salas exclusivas e recursos compartilháveis na criação, edição, reagendamento/drag-and-drop e cancelamento (`HT-BUG-008`), cálculo exato de pico de capacidade simultânea via sweep-line com intervalos contíguos permitidos (`HT-BUG-009`), revalidação obrigatória ao reativar reserva cancelada (`HT-BUG-010`) e sincronização documental (`HT-DOC-001`).
+- **Operadoras, Planos e Contratos de Credenciamento (`0.11.1` — `018-B`)**: operadoras fictícias com `ansRegistrationVerified: false`, múltiplos planos por operadora e credenciamento por profissional autônomo, clínica, organização ou unidade com histórico versionado (`/convenios`).
+- **Preparação Regulatória TISS/TUSS e Tabelas Contratuais (`0.11.2` — `018-C`)**: referência oficial da ANS (`https://www.gov.br/ans/pt-br/assuntos/prestadores/padrao-para-troca-de-informacao-de-saude-suplementar-2013-tiss/`), versionamento independente dos 5 componentes TISS (`organizacional`, `conteudo_estrutura`, `representacao_conceitos`, `seguranca_privacidade`, `comunicacao`), terminologias sintéticas rotuladas (`exemplo_sintetico_nao_oficial` × `oficial_verificado`), mapeamento histórico de procedimentos, tabelas de preços contratuais separadas da TUSS e importação CSV com prévia e confirmação explícita.
+- **Múltiplos Convênios por Paciente, Elegibilidade Manual e Agenda (`0.11.3` — `018-D`)**: suporte a múltiplos convênios/carteirinhas sem duplicar paciente (incluindo responsável legal pediátrico), registro manual de elegibilidade em 6 estados com detecção de vencimento (sem simular consulta online em tempo real), `billingType` (`particular` / `convenio` / `misto`) na Agenda e garantia de nunca bloquear atendimento clínico ou prontuário.
+- **Solicitações de Autorização e Controle de Saldo (`0.11.4` — `018-E`)**: pedidos, respostas parciais/integrais por item, controle de saldo utilizável, detecção de vencimento e guarda antiduplicidade (`usageKey`).
+- **Guias Médicas e Odontológicas (`0.11.5` — `018-F`)**: 7 fluxos internos mapeados a tipos TISS futuros, suporte odontológico FDI (dente/região/faces), 14 status com histórico de transições, snapshots contratuais congelados e resumo imprimível contendo aviso obrigatório `"Documento demonstrativo — não homologado para envio TISS."`.
+- **Lotes de Faturamento, Envio/Retorno Manual e Prévia XML (`0.11.6` — `018-G`)**: seleção apenas de itens elegíveis/realizados (excluindo consultas apenas agendadas), guardas antiduplicidade por guia/item/operadora, registro manual de envio e retorno e geração de prévia XML preparatória versionada com transmissão oficial permanentemente desabilitada e XSD oficial indisponível.
+- **Glosas e Recursos (`0.11.7` — `018-H`)**: registro de glosas parciais/totais mantendo valor cobrado original preservado, ciclo de recurso e garantia estrutural de que glosa nunca é repassada automaticamente ao paciente (`transferredToPatient: false`).
+- **Integração Financeira, Coparticipação, Conciliação e Rentabilidade (`0.11.8` — `018-I`)**: geração confirmada e antiduplicação de `ReceivableTitle` por guia (`convenio_guia`) ou lote (`convenio_lote`), cobrança separada de coparticipação do paciente (`convenio_coparticipacao`) exigindo base contratual registrada + confirmação, conciliação detalhando depósito, retenção tributária documentada, desconto contratual, glosa, sobra, valor não identificado e estorno, além de rentabilidade por operadora rotulando explicitamente custos estimados.
+- **Indicadores, 14 Relatórios CSV, RBAC (9×50) e Migration `012` (`0.11.9` — `018-J`)**: KPIs dinâmicos com proteção contra divisão por zero (`available: false`, `ratePercent: null`), 14 exportações CSV seguras contra injeção de fórmulas, 11 novas permissões `insurance.*` (total: **9 papéis × 50 permissões**, mantendo `financial` isolado de `clinical_records.*`) e `database/migrations/012_insurance_and_billing.sql`.
+- **Estabilização de Convênios e Faturamento (`0.11.10` — `HT-DEV-PRM-018-AD01`)**: matriz explícita de transições de guias sem atalhos operacionais/financeiros (`HT-BUG-011`), conciliação integrada a recebimentos, movimentações de caixa (sem tratar retenções/descontos/glosas como caixa), múltiplas parcelas, estornos e idempotência (`HT-BUG-012`), política explícita de reconhecimento de contas a receber (`HT-BUG-013`), validação estrita de autorizações por paciente/cobertura/procedimento/execução (`HT-BUG-014`) e identidade canônica determinística de eventos faturáveis `canonicalEventKey` (`HT-TEC-010`).
+- **Central de Documentos (`0.12.0` — Pacote `019-A`, `demo_local`)**: página dedicada em `/documentos` (com abas `Todos`, `Rascunhos` e `Finalizados`), pesquisa tolerante a acentos, filtros por tipo/paciente/profissional, ordenação, visualização limpa, textos-base demonstrativos, edição/finalização/descarte de rascunhos com guarda de referências e duplicação de finalizados como novo rascunho sem alterar o original.
+- **Pacote 019 — Parte 1/2 (`0.12.1` → `0.12.4`, `schemaVersion: 2.15.0`, Migration `013`)**:
+  - **Editor Visual, Sanitização e Modelos Versionados (`0.12.1`)**: editor visual com títulos `H1–H3`, parágrafos, negrito/itálico/sublinhado, listas, tabelas, alinhamento, quebras de página, cabeçalho/rodapé/logotipo configuráveis, pré-visualização e impressão/PDF nativa (`window.print()`), sanitização estrita por allowlist + renderização AST nativa sem `dangerouslySetInnerHTML`, modelos versionados (criar/editar/duplicar/versionar/desativar), resolução de campos dinâmicos com destaque de campos obrigatórios ausentes, snapshots históricos congelados na finalização e aditivos/novas versões vinculados preservando originais imutáveis.
+  - **Documentos Clínicos e Prescrição 100% Manual (`0.12.2`)**: 12 subtipos (atestados médico/odontológico, declaração administrativa de comparecimento separada de atestado clínico, relatórios clínico/cirúrgico, encaminhamentos, solicitações de exames, prescrição manual com 9 campos sem nenhuma recomendação automática, orientações pré/pós-operatórias, resumo clínico e personalizado), modelos multi-especialidade, sem cópia automática de prontuários/diagnósticos e aviso explícito demonstrativo.
+  - **Contratos de Prestação de Serviços (`0.12.3`)**: aba `/documentos/contratos` distinguindo prestador autônomo do proprietário do local físico de atendimento, separando responsável legal de responsável financeiro, integrada a orçamentos aceitos (`BudgetsTab`) e planos de tratamento (incluindo aceite parcial de procedimentos), com snapshots financeiros congelados, aditivos vinculados, resumo no Perfil do Paciente e **zero geração automática de contas a receber**.
+  - **Consentimentos Informados e Autorizações Independentes (`0.12.4`)**: aba `/documentos/consentimentos` com 10 subtipos de consentimento clínico revisáveis manualmente (sem invenção de riscos clínicos) e 4 autorizações estritamente independentes (uso de imagem, administrativa, preferências de comunicação, tratamento de dados — nunca mescladas), revogação apendada (`DocumentAuthorizationRevocation`) preservando originais finalizados, integração com casos cirúrgicos (`CasePreOpTabs.tsx`), aviso explícito de que disponibilidade de documento nunca implica aptidão cirúrgica/compreensão/consentimento verificado, +5 permissões RBAC (**9 papéis × 55 permissões**) e `database/migrations/013_document_center_templates_contracts_consents.sql`.
+- **Pacote 019 — Parte 2/2 (`0.12.5` → `0.12.9`, `schemaVersion: 2.16.0`, Migration `014`)**:
+  - **Arquivos Clínicos e Anexos Integrados (`0.12.5`)**: aba `Arquivos` reutilizando `ClinicalAttachmentRecord` em 11 categorias (fotografias clínicas/intraorais/extraorais, radiografias, referências DICOM/tomografia, exames laboratoriais, laudos, PDFs, digitalizados, etiquetas de implantes e anexos administrativos), vinculados a pacientes/atendimentos/evoluções/planos/casos cirúrgicos/documentos; binários sintéticos leves armazenados em **IndexedDB** (`healthtech_demo_binaries_v1`, jamais em `LocalStorage`), distinção explícita entre binário local e referência somente metadados, limites configuráveis por arquivo e cota total, validação por extensão/MIME/magic bytes bloqueando executáveis e scripts disfarçados, verificação SHA-256, tratamento explícito de falhas de cota/armazenamento e contrato `ObjectStorageProviderContract` (`UnconfiguredObjectStorageProvider` declarando ausência de Object Storage e antimalware real).
+  - **Galeria de Imagens do Paciente (`0.12.6`)**: aba `Galeria` (protegida por permissão estritamente clínica `documents.gallery.view`) com visualização em grade, individual/lightbox, comparação lado a lado e antes/depois (slider), filtros por data, categoria, região anatômica, procedimento, fase/etapa e caso cirúrgico, zoom e ajustes visuais não destrutivos (brilho/contraste/rotação) com criação de variante derivada separada preservando o original intacto, download do original e metadados DICOM sem visualizador diagnóstico/PACS e **sem diagnóstico ou medição clínica automatizada**.
+  - **Arquitetura de Assinatura Eletrônica Demonstrativa (`0.12.7`)**: aba `Assinaturas` com aviso permanente `"Assinatura demonstrativa — sem validade jurídica."`, solicitações vinculadas exclusivamente a documentos finalizados `(documentId, versionNumber)` + hash SHA-256, rastreamento independente de múltiplos signatários, ordem sequencial/paralela, recusa, expiração e revogação preservando histórico, bloqueio do `responsavel_financeiro` em termos de consentimento clínico (`informed_consent`), invalidação automática (`invalidada_por_alteracao`) ao emitir aditivo de documento finalizado preservando evidência anterior e contrato `ElectronicSignatureProviderContract` (`UnconfiguredSignatureProvider`) estritamente separado de assinaturas verificadas.
+  - **Compartilhamento Controlado, Auditoria, Retenção, Indicadores e Backup Ciente de Binários (`0.12.8`)**: aba `Controle & Auditoria` com compartilhamento controlado apenas de documento finalizado ou anexo específico (sem URLs públicas permanentes ou QR fake, flag preparatória para portal futuro do Pacote 020, expiração e revogação), trilha de auditoria técnica append-only (`DocumentAuditEvent`, sem vazar corpo clínico), políticas configuráveis de retenção (sem inventar prazos legais universais e bloqueando exclusão física genérica), indicadores operacionais e alertas 100% calculados dinamicamente, backup/restore ciente de binários com verificação SHA-256 e distinção explícita entre backup com binários × exportação parcial somente metadados.
+  - **Regressão Permanente, RBAC 9×60 e Migration `014` (`0.12.9`)**: +5 permissões (`documents.attachments.manage`, `documents.gallery.view`, `documents.signatures.manage`, `documents.share.manage`, `documents.audit.view`, total **9 papéis × 60 permissões**), `database/migrations/014_document_attachments_signatures_sharing_audit.sql` (com `FORCE RLS`, `REVOKE DELETE` e trigger append-only `prevent_document_audit_mutation()`) e +22 testes permanentes em `tests/documentControlAndAttachments.test.ts` (**263 / 263 aprovados**). *(Escopo encerrado estritamente em `0.12.9`; Pacote 020 não iniciado.)*
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+## Módulos Conectados à API vs. Demonstrativos Locais
+- **Conectados ao Backend (`backend_dev`)**:
+  - Autenticação (`/api/v1/auth/*`), Sessões, Troca de Organização, Recuperação de Senha, Papéis Customizados, Vínculos e Central de Segurança (`/api/v1/security/events`).
+  - Organização (leitura), Clínicas (leitura), Profissionais (leitura), Pacientes (paginação + busca sob demanda + CRUD com `rowVersion`), Disponibilidade profissional e Agenda (intervalo de datas + CRUD + drag-and-drop).
+- **Exclusivos de `demo_local` (isolados com `ModuleBackendUnavailableBanner` em modo backend — sem mistura de dados nem zeros artificiais)**:
+  - Central de Documentos (`/documentos`), Convênios e Faturamento (`/convenios`), Organização & Unidades (`/organizacao`), Equipes & Tarefas (`/equipe`), Dashboard Executivo, Relatórios/Analytics, Prontuário clínico (UI), Planos de tratamento, Financeiro (UI), Precificação (UI), Cirurgias, Estoque (UI), CRM, edição de Clínica/Profissional, Bloqueios de agenda e Lista de espera.
 
-</div>
+## Comandos Principais
+```bash
+# Instalação
+npm install
+
+# Frontend demonstrativo (porta 3000 — zero variáveis obrigatórias em demo_local)
+npm run dev
+
+# Backend local REST v1 (carrega .env nativamente)
+npm run dev:api
+
+# PostgreSQL local (cria healthtech_dev, healthtech_test e role healthtech_app)
+docker compose up -d
+npm run db:migrate
+npm run db:seed
+
+# Qualidade e testes
+npm run lint           # tsc --noEmit (0 erros)
+npm run build          # vite build
+npm test               # 263 testes executados e aprovados (100 domínio + 10 integração + 16 API/vertical + 26 segurança/RBAC + 21 Pacote 017 + 41 Pacote 018/AD01 + 27 Pacote 019-A/P1 + 22 Pacote 019-P2) + 9 testes PG (SKIP sem .env.test)
+npm run test:documents # 49 testes da Central de Documentos (10 Pacote 019-A + 17 Pacote 019 Parte 1/2 + 22 Pacote 019 Parte 2/2: anexos IndexedDB, magic bytes/cotas, DICOM metadados, galeria/derivadas, assinaturas demo/invalidação, compartilhamento, auditoria, retenção, indicadores dinâmicos, backup binário/parcial, RBAC 9×60 e migração 2.16.0)
+npm run test:insurance # 41 testes: 27 do Pacote 018 + 14 testes permanentes da estabilização HT-DEV-PRM-018-AD01
+npm run test:org       # 21 testes funcionais e de migração do Pacote 017
+npm run test:security  # 26 testes de segurança, auth, sessões, RBAC, multi-tenancy e paginação
+npm run test:pg        # 9 testes reais contra healthtech_test (requer .env.test com PostgreSQL 16+)
+```
+
+## Estrutura de Diretórios
+```text
+src/                  # Frontend React/TS + modules/documents/ (editor, modelos, clínicos, contratos, consentimentos, arquivos, galeria, assinaturas, controle/auditoria), domain/attachmentValidationRules.ts, domain/documentSignatureAndControlRules.ts, repositories/attachmentBinaryStorage.ts, services/attachmentService.ts, services/documentSignatureService.ts + módulos anteriores
+shared/               # version.ts (0.12.9 / schema 2.16.0), apiContracts.ts, authContracts.ts (60 permissões), rbacCatalog.ts, deterministicUuid.ts
+server/src/           # config/, database/, security/, middleware/, repositories/, services/, routes/
+database/             # init/, migrations/ (001..014), scripts/, seeds/
+tests/                # 7 suítes domínio/memória (110) + backendApi (16) + securityAuth (26) + organizationModule (21) + insuranceModule (41) + documentCenterModule (27) + documentControlAndAttachments (22) + postgresIntegration (9 PG reais)
+docs/                 # Documentação técnica, modelo de dados, RBAC, multi-tenancy, testes e handoff
+```
+
+## Documentação Essencial
+- Guia de handoff e validação PostgreSQL pendente: `docs/PROGRAMMER_HANDOFF.md`
+- Arquitetura geral: `docs/ARCHITECTURE.md` · Modelo de dados (`2.16.0`): `docs/DATA_MODEL.md`
+- Inventário de módulos: `docs/MODULE_INVENTORY.md` · Matriz RBAC (9 papéis × 60 permissões): `docs/PERMISSION_MATRIX.md`
+- Modelo multi-tenant e locais externos: `docs/TENANCY_MODEL.md`
+- Autenticação, sessões e segurança: `docs/AUTHENTICATION.md` · `docs/SESSION_MANAGEMENT.md` · `docs/SECURITY_MODEL.md` · `docs/SECURITY_GAPS.md`
+- Relatório de testes e dívida técnica: `docs/TEST_REPORT.md` · `docs/TECHNICAL_DEBT.md`
+
+
