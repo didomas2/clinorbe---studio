@@ -304,12 +304,16 @@ export function TreatmentPlanDetailModal({
                   ? snapshot.appointments.find((a) => a.id === stage.linkedAppointmentId)
                   : undefined;
                 const hasActiveAppt = Boolean(linkedAppt && linkedAppt.status !== 'cancelado');
+                const isPlanCanceled = livePlan.status === 'cancelado';
                 const canSchedule =
+                  !isPlanCanceled &&
                   stage.status !== 'realizada' &&
                   stage.status !== 'cancelada' &&
                   !hasActiveAppt;
                 const canMarkComplete =
-                  stage.status !== 'realizada' && stage.status !== 'cancelada';
+                  !isPlanCanceled &&
+                  stage.status !== 'realizada' &&
+                  stage.status !== 'cancelada';
 
                 return (
                   <div

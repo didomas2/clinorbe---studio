@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Activity,
+  AlertTriangle,
   ArrowRight,
   ArrowUpRight,
   BarChart3,
@@ -39,6 +40,7 @@ import {
   computeExecutiveDashboardModel,
   isDashboardCardAllowed,
   resolveUserDashboardPreferences,
+  validateDashboardPeriodRange,
 } from '@/src/domain/analytics/executiveDashboardRules';
 import {
   buildOperationalAlerts,
@@ -173,16 +175,16 @@ export function DashboardPage() {
     activeProfessional?.id,
   ]);
 
-  const effectivePeriod = useMemo(() => {
-    if (periodPreset === 'custom' && customStart <= customEnd) {
-      return { periodStart: customStart, periodEnd: customEnd };
-    }
-    const days = periodPreset === '7' ? 7 : periodPreset === '90' ? 90 : 30;
-    return {
-      periodStart: addDaysToIsoDate(todayIso, -(days - 1)),
-      periodEnd: todayIso,
-    };
-  }, [periodPreset, customStart, customEnd, todayIso]);
+  const periodValidation = useMemo(
+    () =>
+      validateDashboardPeriodRange({
+        preset: periodPreset,
+        customStart,
+        customEnd,
+        todayIso,
+      }),
+    [periodPreset, customStart, customEnd, todayIso]
+  );
 
   const authorizedServiceLocations = useMemo(() => {
     if (!snapshot) return [];
@@ -203,8 +205,8 @@ export function DashboardPage() {
     const model = computeExecutiveDashboardModel({
       snapshot,
       filters: {
-        periodStart: effectivePeriod.periodStart,
-        periodEnd: effectivePeriod.periodEnd,
+        periodStart: periodValidation.valid ? periodValidation.periodStart! : customStart,
+        periodEnd: periodValidation.valid ? periodValidation.periodEnd! : customEnd,
         professionalId: selectedProfessionalId,
         serviceLocationId: selectedLocationId,
         payerType: selectedPayerType,
@@ -281,7 +283,7 @@ export function DashboardPage() {
     const unreadAlertsCount = alerts.filter((a) => !a.isRead).length;
     const achievedGoalsCount = evaluatedGoals.filter((g) => g.achieved).length;
 
-    if (!isBackendMode) {
+    if (!isBackendMode && periodValidation.valid) {
       model.cardsById.open_alerts_summary = {
         ...model.cardsById.open_alerts_summary,
         value: String(alerts.length),
@@ -310,7 +312,9 @@ export function DashboardPage() {
   }, [
     snapshot,
     prefs,
-    effectivePeriod,
+    periodValidation,
+    customStart,
+    customEnd,
     selectedProfessionalId,
     selectedLocationId,
     selectedPayerType,
@@ -438,18 +442,26 @@ export function DashboardPage() {
           <div className="flex items-center gap-1.5 text-xs font-semibold text-[#172B3A]">
             <Filter className="w-3.5 h-3.5 text-[#24677D]" />
             <span>Filtros analíticos</span>
-            <span className="font-normal text-[#64748B]">
-              · Período: {formatIsoDatePtBr(model.filters.periodStart)} a{' '}
-              {formatIsoDatePtBr(model.filters.periodEnd)} (comparado a{' '}
-              {formatIsoDatePtBr(model.previousPeriodStart)}–
-              {formatIsoDatePtBr(model.previousPeriodEnd)})
-            </span>
+            {periodValidation.valid ? (
+              <span className="font-normal text-[#64748B]">
+                · Período: {formatIsoDatePtBr(model.filters.periodStart)} a{' '}
+                {formatIsoDatePtBr(model.filters.periodEnd)} (comparado a{' '}
+                {formatIsoDatePtBr(model.previousPeriodStart)}–
+                {formatIsoDatePtBr(model.previousPeriodEnd)})
+              </span>
+            ) : (
+              <span className="font-medium text-rose-700">
+                · Período inválido — corrija as datas para calcular os indicadores
+              </span>
+            )}
           </div>
           {hasActiveFilters && (
             <button
               type="button"
               onClick={() => {
                 setPeriodPreset(String(prefs.defaultPeriodDays) as '7' | '30' | '90');
+                setCustomStart(addDaysToIsoDate(todayIso, -(prefs.defaultPeriodDays - 1)));
+                setCustomEnd(todayIso);
                 setSelectedProfessionalId('all');
                 setSelectedLocationId('all');
                 setSelectedPayerType('all');
@@ -553,27 +565,83 @@ export function DashboardPage() {
         </div>
 
         {periodPreset === 'custom' && (
-          <div className="flex flex-wrap items-center gap-3 pt-1 text-xs">
-            <label className="flex items-center gap-1.5 text-[#64748B]">
-              <span>Início:</span>
-              <input
-                type="date"
-                value={customStart}
-                max={customEnd}
-                onChange={(e) => setCustomStart(e.target.value)}
-                className="px-2 py-1 border border-slate-200 rounded-md text-[#142D40]"
-              />
-            </label>
-            <label className="flex items-center gap-1.5 text-[#64748B]">
-              <span>Fim:</span>
-              <input
-                type="date"
-                value={customEnd}
-                min={customStart}
-                onChange={(e) => setCustomEnd(e.target.value)}
-                className="px-2 py-1 border border-slate-200 rounded-md text-[#142D40]"
-              />
-            </label>
+          <div className="space-y-2 pt-1 text-xs">
+            <div className="flex flex-wrap items-start gap-3">
+              <div className="flex flex-col gap-1">
+                <label className="flex items-center gap-1.5 text-[#64748B]">
+                  <span>Início:</span>
+                  <input
+                    id="dash-filter-custom-start"
+                    type="date"
+                    value={customStart}
+                    aria-invalid={Boolean(periodValidation.fieldErrors?.start)}
+                    onChange={(e) => setCustomStart(e.target.value)}
+                    className={`px-2 py-1 border rounded-md text-[#142D40] ${
+                      periodValidation.fieldErrors?.start
+                        ? 'border-rose-400 bg-rose-50/40'
+                        : 'border-slate-200'
+                    }`}
+                  />
+                </label>
+                {periodValidation.fieldErrors?.start && (
+                  <span className="text-[11px] text-rose-700">
+                    {periodValidation.fieldErrors.start}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-col gap-1">
+                <label className="flex items-center gap-1.5 text-[#64748B]">
+                  <span>Fim:</span>
+                  <input
+                    id="dash-filter-custom-end"
+                    type="date"
+                    value={customEnd}
+                    aria-invalid={Boolean(periodValidation.fieldErrors?.end)}
+                    onChange={(e) => setCustomEnd(e.target.value)}
+                    className={`px-2 py-1 border rounded-md text-[#142D40] ${
+                      periodValidation.fieldErrors?.end
+                        ? 'border-rose-400 bg-rose-50/40'
+                        : 'border-slate-200'
+                    }`}
+                  />
+                </label>
+                {periodValidation.fieldErrors?.end && (
+                  <span className="text-[11px] text-rose-700">
+                    {periodValidation.fieldErrors.end}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {!periodValidation.valid && (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-900"
+              >
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-700 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-semibold">Período personalizado inválido</p>
+                    <p className="text-[11px] text-rose-800 mt-0.5">
+                      {periodValidation.errorMessage} Os indicadores não são substituídos
+                      automaticamente pelos últimos 30 dias para evitar leitura incorreta.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPeriodPreset(String(prefs.defaultPeriodDays) as '7' | '30' | '90');
+                    setCustomStart(addDaysToIsoDate(todayIso, -(prefs.defaultPeriodDays - 1)));
+                    setCustomEnd(todayIso);
+                  }}
+                  className="px-2.5 py-1 rounded-md border border-rose-300 bg-white text-[11px] font-medium text-rose-800 hover:bg-rose-100/60 cursor-pointer shrink-0"
+                >
+                  Usar período padrão ({prefs.defaultPeriodDays} dias)
+                </button>
+              </div>
+            )}
           </div>
         )}
       </section>
@@ -590,20 +658,38 @@ export function DashboardPage() {
         onSavePreferences={handleSavePreferences}
       />
 
-      {/* Customizable Executive KPI Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {orderedVisibleCards.map((cardId) => {
-          const card = model.cardsById[cardId];
-          const Icon = CARD_ICONS[cardId];
-          const basisMeta = renderDataBasisLabel(card.dataBasis);
-          const isExplained = explainedCardId === cardId;
-          const varPct = card.variation?.isAvailable ? card.variation.percentChange : null;
+      {/* Customizable Executive KPI Grid (never shows misleading numbers for invalid filters) */}
+      {!periodValidation.valid ? (
+        <section
+          role="status"
+          aria-live="polite"
+          className="bg-white border border-rose-200 rounded-xl p-6 text-center space-y-2"
+        >
+          <div className="mx-auto w-10 h-10 rounded-full bg-rose-50 border border-rose-200 flex items-center justify-center text-rose-700">
+            <AlertTriangle className="w-5 h-5" />
+          </div>
+          <h2 className="text-sm font-semibold text-[#142D40]">
+            Indicadores pausados até a correção do período
+          </h2>
+          <p className="text-xs text-[#64748B] max-w-xl mx-auto leading-relaxed">
+            {periodValidation.errorMessage} Ajuste as datas de início e fim acima ou selecione um
+            período predefinido para recalcular os indicadores, comparações e links filtrados.
+          </p>
+        </section>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {orderedVisibleCards.map((cardId) => {
+            const card = model.cardsById[cardId];
+            const Icon = CARD_ICONS[cardId];
+            const basisMeta = renderDataBasisLabel(card.dataBasis);
+            const isExplained = explainedCardId === cardId;
+            const varPct = card.variation?.isAvailable ? card.variation.percentChange : null;
 
-          return (
-            <div
-              key={cardId}
-              className="bg-white border border-slate-200 hover:border-[#24677D]/50 rounded-xl p-4 flex flex-col justify-between gap-2.5 transition-colors"
-            >
+            return (
+              <div
+                key={cardId}
+                className="bg-white border border-slate-200 hover:border-[#24677D]/50 rounded-xl p-4 flex flex-col justify-between gap-2.5 transition-colors"
+              >
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5 flex-wrap">
@@ -682,12 +768,15 @@ export function DashboardPage() {
                 </div>
               )}
             </div>
-          );
-        })}
-      </div>
+            );
+          })}
+        </div>
+      )}
 
       {/* Profitability (Estimated vs Actual) + Acquisition Channels Executive Strip (RBAC gated) */}
-      {!isBackendMode && (sectionPermissions.canViewPricing || sectionPermissions.canViewCrm) && (
+      {periodValidation.valid &&
+        !isBackendMode &&
+        (sectionPermissions.canViewPricing || sectionPermissions.canViewCrm) && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {(sectionPermissions.canViewPricing || sectionPermissions.canViewFinancial) && (
             <section className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3">
@@ -1004,7 +1093,7 @@ export function DashboardPage() {
       )}
 
       {/* Compact Financial Summary Card (gated strictly by finance.view) */}
-      {sectionPermissions.canViewFinancial && (
+      {periodValidation.valid && sectionPermissions.canViewFinancial && (
         <section className="bg-white border border-slate-200 rounded-xl p-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-slate-100">
             <div className="flex items-center gap-2.5">
@@ -1076,7 +1165,8 @@ export function DashboardPage() {
       )}
 
       {/* Compact Surgical & CRM Summary Split (RBAC gated) */}
-      {(sectionPermissions.canViewClinical || sectionPermissions.canViewCrm) && (
+      {periodValidation.valid &&
+        (sectionPermissions.canViewClinical || sectionPermissions.canViewCrm) && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
           {sectionPermissions.canViewClinical && (
             <section className="bg-white border border-slate-200 rounded-xl p-5">

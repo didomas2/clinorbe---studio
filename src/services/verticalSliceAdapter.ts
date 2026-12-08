@@ -14,6 +14,7 @@ import type {
 import type { AppointmentInput } from '@/src/domain/appointmentRules';
 import { createEmptyAvailabilityDays, WEEKDAY_ORDER } from '@/src/domain/availabilityRules';
 import type { PatientInput } from '@/src/domain/patientValidation';
+import { hasTeleconsultationMetadata } from '@/src/domain/teleconsultationRules';
 import type { ApiClientResult } from '@/src/lib/apiClient';
 import { getTodayIsoDate, getWeekDates } from '@/src/lib/date';
 import { getPersistenceMode, isBackendPersistenceMode } from '@/src/lib/persistenceMode';
@@ -717,8 +718,10 @@ export const verticalSliceAdapter = {
       notes: (input.notes ?? '').trim(),
       modality: input.modality ?? (input.type === 'teleconsulta' ? 'teleconsulta' : 'presencial'),
       teleconsultation:
-        (input.modality === 'teleconsulta' || input.type === 'teleconsulta') &&
-        input.teleconsultation
+        input.teleconsultation &&
+        (input.modality === 'teleconsulta' ||
+          input.type === 'teleconsulta' ||
+          hasTeleconsultationMetadata(input.teleconsultation))
           ? {
               meetingUrl: input.teleconsultation.meetingUrl?.trim() ?? '',
               platformLabel: input.teleconsultation.platformLabel?.trim() || undefined,
@@ -779,7 +782,7 @@ export const verticalSliceAdapter = {
       notes: (input.notes ?? '').trim(),
       modality: input.modality,
       teleconsultation:
-        input.modality === 'presencial'
+        input.modality === 'presencial' && !hasTeleconsultationMetadata(input.teleconsultation)
           ? null
           : input.teleconsultation
             ? {

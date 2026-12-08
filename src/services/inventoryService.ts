@@ -2879,6 +2879,80 @@ export const inventoryService = {
       return { ok: false, error: 'Procedimento não encontrado no catálogo da organização ativa.' };
     }
 
+    if (input.appointmentId) {
+      const linkedAppt = store.appointments.find(
+        (a) => a.id === input.appointmentId && a.organizationId === orgId
+      );
+      if (!linkedAppt) {
+        return { ok: false, error: 'Agendamento vinculado não encontrado na organização ativa.' };
+      }
+      if (linkedAppt.patientId !== input.patientId) {
+        return {
+          ok: false,
+          error: 'O agendamento vinculado à execução pertence a outro paciente.',
+        };
+      }
+    }
+    if (input.treatmentPlanId) {
+      const linkedPlan = (store.treatmentPlans ?? []).find(
+        (p) => p.id === input.treatmentPlanId && p.organizationId === orgId
+      );
+      if (!linkedPlan) {
+        return {
+          ok: false,
+          error: 'Plano de tratamento vinculado não encontrado na organização ativa.',
+        };
+      }
+      if (linkedPlan.patientId !== input.patientId) {
+        return {
+          ok: false,
+          error: 'O plano de tratamento vinculado à execução pertence a outro paciente.',
+        };
+      }
+    }
+    if (input.treatmentPlanStageId) {
+      const stagePlan = (store.treatmentPlans ?? []).find(
+        (p) =>
+          p.organizationId === orgId &&
+          p.stages.some((s) => s.id === input.treatmentPlanStageId)
+      );
+      if (!stagePlan) {
+        return {
+          ok: false,
+          error: 'Etapa do plano de tratamento vinculada não encontrada na organização ativa.',
+        };
+      }
+      if (stagePlan.patientId !== input.patientId) {
+        return {
+          ok: false,
+          error: 'A etapa do plano de tratamento vinculada pertence a outro paciente.',
+        };
+      }
+      if (input.treatmentPlanId && stagePlan.id !== input.treatmentPlanId) {
+        return {
+          ok: false,
+          error: 'A etapa informada não pertence ao plano de tratamento selecionado.',
+        };
+      }
+    }
+    if (input.surgicalCaseId) {
+      const linkedSurgery = (store.surgicalCases ?? []).find(
+        (sc) => sc.id === input.surgicalCaseId && sc.organizationId === orgId
+      );
+      if (!linkedSurgery) {
+        return {
+          ok: false,
+          error: 'Caso cirúrgico vinculado não encontrado na organização ativa.',
+        };
+      }
+      if (linkedSurgery.patientId !== input.patientId) {
+        return {
+          ok: false,
+          error: 'O caso cirúrgico vinculado à execução pertence a outro paciente.',
+        };
+      }
+    }
+
     const executionKey = deriveExecutionIdempotencyKey({
       explicitExecutionKey: input.executionKey,
       treatmentPlanStageId: input.treatmentPlanStageId,
@@ -3203,6 +3277,12 @@ export const inventoryService = {
     if (input.expectedReturnDate && !isValidCivilIsoDate(input.expectedReturnDate)) {
       return { ok: false, error: 'Data prevista de retorno inválida.' };
     }
+    if (input.expectedReturnDate && input.expectedReturnDate < input.withdrawalDate) {
+      return {
+        ok: false,
+        error: 'A data prevista de retorno não pode ser anterior à data de retirada.',
+      };
+    }
     if (!input.justification.trim()) {
       return { ok: false, error: 'Informe a justificativa da retirada externa.' };
     }
@@ -3230,6 +3310,63 @@ export const inventoryService = {
     );
     if (!professional) {
       return { ok: false, error: 'Profissional responsável não encontrado na organização ativa.' };
+    }
+
+    if (input.patientId) {
+      const linkedPatient = store.patients.find(
+        (p) => p.id === input.patientId && p.organizationId === orgId
+      );
+      if (!linkedPatient) {
+        return {
+          ok: false,
+          error: 'Paciente vinculado à retirada externa não encontrado na organização ativa.',
+        };
+      }
+    }
+    if (input.appointmentId) {
+      const linkedAppt = store.appointments.find(
+        (a) => a.id === input.appointmentId && a.organizationId === orgId
+      );
+      if (!linkedAppt) {
+        return {
+          ok: false,
+          error: 'Agendamento vinculado à retirada externa não encontrado na organização ativa.',
+        };
+      }
+      if (input.patientId && linkedAppt.patientId !== input.patientId) {
+        return {
+          ok: false,
+          error: 'O agendamento vinculado à retirada externa pertence a outro paciente.',
+        };
+      }
+    }
+    if (input.procedureId) {
+      const linkedProc = store.procedures.find(
+        (pr) => pr.id === input.procedureId && pr.organizationId === orgId
+      );
+      if (!linkedProc) {
+        return {
+          ok: false,
+          error: 'Procedimento vinculado à retirada externa não encontrado na organização ativa.',
+        };
+      }
+    }
+    if (input.surgicalCaseId) {
+      const linkedSurgery = (store.surgicalCases ?? []).find(
+        (sc) => sc.id === input.surgicalCaseId && sc.organizationId === orgId
+      );
+      if (!linkedSurgery) {
+        return {
+          ok: false,
+          error: 'Caso cirúrgico vinculado à retirada externa não encontrado na organização ativa.',
+        };
+      }
+      if (input.patientId && linkedSurgery.patientId !== input.patientId) {
+        return {
+          ok: false,
+          error: 'O caso cirúrgico vinculado à retirada externa pertence a outro paciente.',
+        };
+      }
     }
 
     const now = new Date().toISOString();
@@ -3427,6 +3564,12 @@ export const inventoryService = {
     );
     if (!target) {
       return { ok: false, error: 'Retirada externa não encontrada na organização ativa.' };
+    }
+    if (input.reconciledDate < target.withdrawalDate) {
+      return {
+        ok: false,
+        error: 'A data de conciliação não pode ser anterior à data da retirada externa.',
+      };
     }
 
     const validation = validateExternalWithdrawalReconciliation(target, input.items);

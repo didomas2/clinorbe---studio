@@ -20,7 +20,12 @@ import {
   assertValidPhoneField,
 } from '../middleware/validate';
 import { calculateAgeFromBirthDate } from '../../../src/lib/date';
-import { validateTeleconsultationUrl } from '../../../src/domain/teleconsultationRules';
+import {
+  INCOMPATIBLE_TELECONSULTATION_APPOINTMENT_TYPES,
+  hasTeleconsultationMetadata,
+  validateTeleconsultationUrl,
+  type TeleconsultationInput,
+} from '../../../src/domain/teleconsultationRules';
 import type {
   AppointmentModalityEntity,
   RelationalBackendAdapter,
@@ -134,8 +139,40 @@ function parseTeleconsultationInput(params: {
         statusCode: 422,
         code: 'VALIDATION_ERROR',
         message: 'Modalidade de atendimento inválida (use "presencial" ou "teleconsulta").',
+        fieldErrors: {
+          modality: 'Modalidade de atendimento inválida.',
+        },
       });
     }
+  }
+
+  if (appointmentType === 'teleconsulta' && rawModality === 'presencial') {
+    throw new AppError({
+      statusCode: 422,
+      code: 'VALIDATION_ERROR',
+      message:
+        'Inconsistência: agendamentos do tipo "Teleconsulta" exigem a modalidade "Teleconsulta" e não podem ser salvos como presenciais.',
+      fieldErrors: {
+        modality: 'Agendamentos do tipo Teleconsulta não podem usar modalidade presencial.',
+      },
+    });
+  }
+
+  if (
+    appointmentType &&
+    INCOMPATIBLE_TELECONSULTATION_APPOINTMENT_TYPES.has(appointmentType) &&
+    (rawModality === 'teleconsulta' ||
+      (rawTeleconsultation !== undefined && rawTeleconsultation !== null))
+  ) {
+    throw new AppError({
+      statusCode: 422,
+      code: 'VALIDATION_ERROR',
+      message:
+        'Inconsistência: atendimentos do tipo "Cirurgia" são presenciais e não podem ser registrados como teleconsulta.',
+      fieldErrors: {
+        modality: 'Atendimentos cirúrgicos exigem modalidade presencial.',
+      },
+    });
   }
 
   const effectiveModality: AppointmentModalityEntity | undefined =
@@ -148,6 +185,21 @@ function parseTeleconsultationInput(params: {
           : 'presencial';
 
   if (effectiveModality === 'presencial') {
+    if (rawTeleconsultation !== undefined && rawTeleconsultation !== null) {
+      const teleObj = assertPlainObject(rawTeleconsultation, 'teleconsultation');
+      assertAllowedKeys(teleObj, TELECONSULTATION_KEYS);
+      if (hasTeleconsultationMetadata(teleObj as unknown as TeleconsultationInput)) {
+        throw new AppError({
+          statusCode: 422,
+          code: 'VALIDATION_ERROR',
+          message:
+            'Inconsistência: atendimentos presenciais não podem conter link ou metadados de teleconsulta.',
+          fieldErrors: {
+            modality: 'Atendimentos presenciais não podem conter metadados de teleconsulta.',
+          },
+        });
+      }
+    }
     return { modality: 'presencial', teleconsultation: isPatch ? null : undefined };
   }
 
@@ -156,22 +208,28 @@ function parseTeleconsultationInput(params: {
   }
 
   if (rawTeleconsultation === null) {
-    if (effectiveModality === 'teleconsulta' && appointmentStatus !== 'cancelado') {
+    if (!isPatch && effectiveModality === 'teleconsulta' && appointmentStatus !== 'cancelado') {
       throw new AppError({
         statusCode: 422,
         code: 'VALIDATION_ERROR',
         message: 'Informe os dados de teleconsulta com link HTTPS válido.',
+        fieldErrors: {
+          teleconsultationUrl: 'Informe o link HTTPS da reunião para a teleconsulta.',
+        },
       });
     }
     return { modality: effectiveModality, teleconsultation: null };
   }
 
   if (rawTeleconsultation === undefined) {
-    if (effectiveModality === 'teleconsulta' && appointmentStatus !== 'cancelado') {
+    if (!isPatch && effectiveModality === 'teleconsulta' && appointmentStatus !== 'cancelado') {
       throw new AppError({
         statusCode: 422,
         code: 'VALIDATION_ERROR',
         message: 'Informe o link HTTPS da reunião para a teleconsulta.',
+        fieldErrors: {
+          teleconsultationUrl: 'Informe o link HTTPS da reunião para a teleconsulta.',
+        },
       });
     }
     return { modality: effectiveModality, teleconsultation: undefined };
@@ -180,8 +238,14 @@ function parseTeleconsultationInput(params: {
   const teleObj = assertPlainObject(rawTeleconsultation, 'teleconsultation');
   assertAllowedKeys(teleObj, TELECONSULTATION_KEYS);
 
-  const urlCheck = validateTeleconsultationUrl(teleObj.meetingUrl);
-  if (!urlCheck.valid && appointmentStatus !== 'cancelado') {
+  const rawMeetingUrl = typeof teleObj.meetingUrl === 'string' ? teleObj.meetingUrl.trim() : '';
+  const shouldValidateUrl =
+    rawMeetingUrl.length > 0 || (!isPatch && appointmentStatus !== 'cancelado');
+  const urlCheck = shouldValidateUrl
+    ? validateTeleconsultationUrl(teleObj.meetingUrl)
+    : { valid: true, normalizedUrl: undefined };
+
+  if (!urlCheck.valid) {
     throw new AppError({
       statusCode: 422,
       code: 'VALIDATION_ERROR',
@@ -207,8 +271,7 @@ function parseTeleconsultationInput(params: {
 
   const patientConsentRecorded = Boolean(teleObj.patientConsentRecorded);
   const normalizedDetails: TeleconsultationDetailsEntity = {
-    meetingUrl:
-      urlCheck.normalizedUrl ?? (typeof teleObj.meetingUrl === 'string' ? teleObj.meetingUrl.trim() : ''),
+    meetingUrl: urlCheck.normalizedUrl ?? rawMeetingUrl,
     platformLabel: assertOptionalString(teleObj.platformLabel, 'platformLabel', 100),
     patientConsentRecorded,
     patientConsentRecordedAt: patientConsentRecorded
@@ -229,7 +292,7 @@ function parseTeleconsultationInput(params: {
   };
 
   return {
-    modality: effectiveModality ?? 'teleconsulta',
+    modality: effectiveModality,
     teleconsultation: normalizedDetails,
   };
 }
@@ -726,12 +789,30 @@ export function createV1DataRouter(
         endTime = range.endTime;
       }
 
+      if (body.type !== undefined && (typeof body.type !== 'string' || !VALID_APPT_TYPES.has(body.type))) {
+        throw new AppError({
+          statusCode: 422,
+          code: 'VALIDATION_ERROR',
+          message: 'Tipo de atendimento inválido.',
+        });
+      }
+      if (
+        body.status !== undefined &&
+        (typeof body.status !== 'string' || !VALID_APPT_STATUS.has(body.status))
+      ) {
+        throw new AppError({
+          statusCode: 422,
+          code: 'VALIDATION_ERROR',
+          message: 'Situação de agendamento inválida.',
+        });
+      }
+
       const nextType =
-        typeof body.type === 'string' && VALID_APPT_TYPES.has(body.type)
+        typeof body.type === 'string'
           ? (body.type as Parameters<RelationalBackendAdapter['createAppointment']>[1]['type'])
           : undefined;
       const nextStatus =
-        typeof body.status === 'string' && VALID_APPT_STATUS.has(body.status)
+        typeof body.status === 'string'
           ? (body.status as Parameters<RelationalBackendAdapter['createAppointment']>[1]['status'])
           : undefined;
       const parsedTele = parseTeleconsultationInput({

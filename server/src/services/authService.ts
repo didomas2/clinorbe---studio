@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type {
   AuthMePayload,
+  BotProtectionPublicConfig,
   CustomRoleDefinition,
   MfaStatusPayload,
   OrganizationMembershipPublic,
@@ -11,6 +12,7 @@ import type {
   SecurityAuditEvent,
   SecurityAuditOutcome,
   SessionSummary,
+  TurnstileAction,
   UserIdentityPublic,
 } from '../../../shared/authContracts';
 import {
@@ -37,6 +39,10 @@ import {
   verifyPassword,
 } from '../security/passwordHash';
 import { SlidingWindowRateLimiter } from '../security/rateLimiter';
+import {
+  CLOUDFLARE_TURNSTILE_PRIVACY_URL,
+  type TurnstileVerifier,
+} from '../security/turnstileService';
 
 // ============================================================================
 // HEALTHTECH — SERVIÇO DE AUTENTICAÇÃO, SESSÕES, RECUPERAÇÃO E RBAC (V0.9.2+)
@@ -55,6 +61,10 @@ export interface AuthSessionPolicyConfig {
   loginRateLimitMaxAttempts: number;
   loginRateLimitWindowMs: number;
   loginRateLimitBlockMs: number;
+  loginIpRateLimitMaxAttempts: number;
+  resetRequestRateLimitMaxAttempts: number;
+  resetRequestIpRateLimitMaxAttempts: number;
+  resetConfirmRateLimitMaxAttempts: number;
 }
 
 export const DEFAULT_AUTH_SESSION_POLICY: AuthSessionPolicyConfig = {
@@ -64,6 +74,10 @@ export const DEFAULT_AUTH_SESSION_POLICY: AuthSessionPolicyConfig = {
   loginRateLimitMaxAttempts: 5,
   loginRateLimitWindowMs: 15 * 60 * 1000,
   loginRateLimitBlockMs: 15 * 60 * 1000,
+  loginIpRateLimitMaxAttempts: 20,
+  resetRequestRateLimitMaxAttempts: 5,
+  resetRequestIpRateLimitMaxAttempts: 10,
+  resetConfirmRateLimitMaxAttempts: 10,
 };
 
 export interface EmailDeliveryAdapter {
@@ -97,6 +111,7 @@ export interface AuthServiceOptions {
   logger: StructuredLogger;
   policy?: Partial<AuthSessionPolicyConfig>;
   emailAdapter?: EmailDeliveryAdapter;
+  turnstileVerifier?: TurnstileVerifier;
   nowProvider?: () => Date;
 }
 
@@ -163,15 +178,20 @@ export class AuthService {
   private readonly logger: StructuredLogger;
   private readonly policy: AuthSessionPolicyConfig;
   private readonly emailAdapter: EmailDeliveryAdapter;
+  private readonly turnstileVerifier?: TurnstileVerifier;
   private readonly nowProvider: () => Date;
   private readonly loginLimiter: SlidingWindowRateLimiter;
+  private readonly loginIpLimiter: SlidingWindowRateLimiter;
   private readonly resetLimiter: SlidingWindowRateLimiter;
+  private readonly resetIpLimiter: SlidingWindowRateLimiter;
+  private readonly resetConfirmLimiter: SlidingWindowRateLimiter;
 
   constructor(options: AuthServiceOptions) {
     this.store = options.store;
     this.logger = options.logger;
     this.policy = { ...DEFAULT_AUTH_SESSION_POLICY, ...(options.policy ?? {}) };
     this.emailAdapter = options.emailAdapter ?? NOOP_EMAIL_ADAPTER;
+    this.turnstileVerifier = options.turnstileVerifier;
     this.nowProvider = options.nowProvider ?? (() => new Date());
 
     this.loginLimiter = new SlidingWindowRateLimiter({
@@ -179,8 +199,23 @@ export class AuthService {
       windowMs: this.policy.loginRateLimitWindowMs,
       blockDurationMs: this.policy.loginRateLimitBlockMs,
     });
+    this.loginIpLimiter = new SlidingWindowRateLimiter({
+      maxAttempts: this.policy.loginIpRateLimitMaxAttempts,
+      windowMs: this.policy.loginRateLimitWindowMs,
+      blockDurationMs: this.policy.loginRateLimitBlockMs,
+    });
     this.resetLimiter = new SlidingWindowRateLimiter({
-      maxAttempts: 5,
+      maxAttempts: this.policy.resetRequestRateLimitMaxAttempts,
+      windowMs: 15 * 60 * 1000,
+      blockDurationMs: 15 * 60 * 1000,
+    });
+    this.resetIpLimiter = new SlidingWindowRateLimiter({
+      maxAttempts: this.policy.resetRequestIpRateLimitMaxAttempts,
+      windowMs: 15 * 60 * 1000,
+      blockDurationMs: 15 * 60 * 1000,
+    });
+    this.resetConfirmLimiter = new SlidingWindowRateLimiter({
+      maxAttempts: this.policy.resetConfirmRateLimitMaxAttempts,
       windowMs: 15 * 60 * 1000,
       blockDurationMs: 15 * 60 * 1000,
     });
@@ -192,6 +227,66 @@ export class AuthService {
 
   get absoluteTimeoutSeconds(): number {
     return this.policy.absoluteTimeoutMinutes * 60;
+  }
+
+  getBotProtectionPublicConfig(): BotProtectionPublicConfig {
+    if (this.turnstileVerifier) {
+      return this.turnstileVerifier.getPublicConfig();
+    }
+    return {
+      enabled: false,
+      provider: 'cloudflare_turnstile',
+      mode: 'managed',
+      actions: {
+        login: 'login',
+        passwordResetRequest: 'password_reset_request',
+        passwordResetConfirm: 'password_reset_confirm',
+      },
+      privacyPolicyUrl: CLOUDFLARE_TURNSTILE_PRIVACY_URL,
+    };
+  }
+
+  private async enforceTurnstileIfEnabled(input: {
+    token: unknown;
+    expectedAction: TurnstileAction;
+    operation: string;
+    correlationId: string;
+    onFailure?: () => void;
+  }): Promise<void> {
+    if (!this.turnstileVerifier) {
+      return;
+    }
+    const verification = await this.turnstileVerifier.verifyToken({
+      token: input.token,
+      expectedAction: input.expectedAction,
+      correlationId: input.correlationId,
+    });
+    if (verification.ok) {
+      return;
+    }
+    input.onFailure?.();
+    await this.recordAudit({
+      category: 'authentication',
+      operation: input.operation,
+      resourceType: 'bot_protection',
+      outcome: 'denied',
+      correlationId: input.correlationId,
+      reasonCode: verification.reasonCode ?? 'BOT_VERIFICATION_FAILED',
+    });
+    const statusCode = verification.httpStatus ?? 403;
+    throw new AppError({
+      statusCode,
+      code:
+        statusCode === 400
+          ? 'VALIDATION_ERROR'
+          : statusCode === 503
+            ? 'SERVICE_UNAVAILABLE'
+            : 'FORBIDDEN',
+      message:
+        verification.userMessage ??
+        'Não foi possível validar a verificação de segurança. Refaça a verificação e tente novamente.',
+      retryable: statusCode === 503,
+    });
   }
 
   private now(): Date {
@@ -237,6 +332,7 @@ export class AuthService {
   async login(input: {
     email: string;
     password: string;
+    turnstileToken?: unknown;
     ipAddress?: string;
     userAgent?: string;
     correlationId: string;
@@ -246,12 +342,15 @@ export class AuthService {
     payload: AuthMePayload;
   }> {
     const emailNormalized = normalizeEmail(input.email);
-    const limiterKey = `${input.ipAddress || 'unknown'}:${emailNormalized}`;
+    const clientIp = input.ipAddress || 'unknown';
+    const limiterKey = `${clientIp}:${emailNormalized}`;
     const nowDate = this.now();
     const nowMs = nowDate.getTime();
 
-    const rateDecision = this.loginLimiter.check(limiterKey, nowMs);
-    if (!rateDecision.allowed) {
+    // 1. Controles de abuso ANTES de qualquer chamada externa ao Turnstile ou consulta ao banco
+    const accountRateDecision = this.loginLimiter.check(limiterKey, nowMs);
+    const ipRateDecision = this.loginIpLimiter.check(clientIp, nowMs);
+    if (!accountRateDecision.allowed || !ipRateDecision.allowed) {
       await this.recordAudit({
         category: 'authentication',
         operation: 'auth.login',
@@ -269,11 +368,24 @@ export class AuthService {
       });
     }
 
+    // 2. Verificação Cloudflare Turnstile ANTES de processar credenciais ou emitir sessão
+    await this.enforceTurnstileIfEnabled({
+      token: input.turnstileToken,
+      expectedAction: 'login',
+      operation: 'auth.login.bot_verification',
+      correlationId: input.correlationId,
+      onFailure: () => {
+        this.loginLimiter.recordFailure(limiterKey, nowMs);
+        this.loginIpLimiter.recordFailure(clientIp, nowMs);
+      },
+    });
+
     const genericInvalidMessage = 'E-mail ou senha inválidos.';
     const user = await this.store.findUserByEmail(emailNormalized);
 
     if (!user || !user.passwordHash) {
       this.loginLimiter.recordFailure(limiterKey, nowMs);
+      this.loginIpLimiter.recordFailure(clientIp, nowMs);
       await this.recordAudit({
         category: 'authentication',
         operation: 'auth.login',
@@ -292,6 +404,7 @@ export class AuthService {
     const passwordMatches = await verifyPassword(input.password, user.passwordHash);
     if (!passwordMatches) {
       this.loginLimiter.recordFailure(limiterKey, nowMs);
+      this.loginIpLimiter.recordFailure(clientIp, nowMs);
       await this.recordAudit({
         userId: user.id,
         category: 'authentication',
@@ -703,16 +816,28 @@ export class AuthService {
 
   async requestPasswordReset(input: {
     email: string;
+    turnstileToken?: unknown;
     ipAddress?: string;
     correlationId: string;
   }): Promise<PasswordResetRequestResult> {
     const emailNormalized = normalizeEmail(input.email);
+    const clientIp = input.ipAddress || 'unknown';
+    const limiterKey = `${clientIp}:${emailNormalized}`;
     const nowDate = this.now();
-    const rate = this.resetLimiter.check(
-      `${input.ipAddress || 'unknown'}:${emailNormalized}`,
-      nowDate.getTime()
-    );
-    if (!rate.allowed) {
+    const nowMs = nowDate.getTime();
+
+    // 1. Controles de abuso atômicos (síncronos) ANTES da verificação Turnstile
+    const accountRate = this.resetLimiter.check(limiterKey, nowMs);
+    const ipRate = this.resetIpLimiter.check(clientIp, nowMs);
+    if (!accountRate.allowed || !ipRate.allowed) {
+      await this.recordAudit({
+        category: 'authentication',
+        operation: 'auth.password_reset.request',
+        resourceType: 'user',
+        outcome: 'denied',
+        correlationId: input.correlationId,
+        reasonCode: 'RATE_LIMITED',
+      });
       throw new AppError({
         statusCode: 429,
         code: 'FORBIDDEN',
@@ -720,10 +845,16 @@ export class AuthService {
         retryable: true,
       });
     }
-    this.resetLimiter.recordFailure(
-      `${input.ipAddress || 'unknown'}:${emailNormalized}`,
-      nowDate.getTime()
-    );
+    this.resetLimiter.consume(limiterKey, nowMs);
+    this.resetIpLimiter.consume(clientIp, nowMs);
+
+    // 2. Verificação Cloudflare Turnstile ANTES de consultar usuário ou gerar token
+    await this.enforceTurnstileIfEnabled({
+      token: input.turnstileToken,
+      expectedAction: 'password_reset_request',
+      operation: 'auth.password_reset.request.bot_verification',
+      correlationId: input.correlationId,
+    });
 
     // Resposta genérica independente da existência da conta (previne enumeração)
     const genericResponse: PasswordResetRequestResult = {
@@ -749,7 +880,7 @@ export class AuthService {
 
     const rawToken = generateOpaqueToken(32);
     const expiresAt = new Date(
-      nowDate.getTime() + this.policy.passwordResetTtlMinutes * 60 * 1000
+      nowMs + this.policy.passwordResetTtlMinutes * 60 * 1000
     ).toISOString();
 
     await this.store.createPasswordResetToken({
@@ -782,8 +913,41 @@ export class AuthService {
   async confirmPasswordReset(input: {
     token: string;
     newPassword: string;
+    turnstileToken?: unknown;
+    ipAddress?: string;
     correlationId: string;
   }): Promise<{ passwordUpdated: true; revokedSessionsCount: number }> {
+    const clientIp = input.ipAddress || 'unknown';
+    const nowDate = this.now();
+    const nowMs = nowDate.getTime();
+
+    // 1. Limite de taxa por IP ANTES da verificação Turnstile e busca de token
+    const confirmRate = this.resetConfirmLimiter.consume(clientIp, nowMs);
+    if (!confirmRate.allowed) {
+      await this.recordAudit({
+        category: 'authentication',
+        operation: 'auth.password_reset.confirm',
+        resourceType: 'password_reset_token',
+        outcome: 'denied',
+        correlationId: input.correlationId,
+        reasonCode: 'RATE_LIMITED',
+      });
+      throw new AppError({
+        statusCode: 429,
+        code: 'FORBIDDEN',
+        message: 'Muitas tentativas de redefinição de senha. Aguarde antes de tentar novamente.',
+        retryable: true,
+      });
+    }
+
+    // 2. Verificação Cloudflare Turnstile ANTES de validar ou consumir o token de recuperação
+    await this.enforceTurnstileIfEnabled({
+      token: input.turnstileToken,
+      expectedAction: 'password_reset_confirm',
+      operation: 'auth.password_reset.confirm.bot_verification',
+      correlationId: input.correlationId,
+    });
+
     const strength = validatePasswordStrength(input.newPassword);
     if (!strength.valid) {
       throw new AppError({
@@ -795,10 +959,9 @@ export class AuthService {
     }
 
     const record = await this.store.findPasswordResetTokenByHash(sha256Hex(input.token));
-    const nowDate = this.now();
     const nowIso = nowDate.toISOString();
 
-    if (!record || record.usedAt || nowDate.getTime() >= Date.parse(record.expiresAt)) {
+    if (!record || record.usedAt || nowMs >= Date.parse(record.expiresAt)) {
       await this.recordAudit({
         userId: record?.userId,
         category: 'authentication',

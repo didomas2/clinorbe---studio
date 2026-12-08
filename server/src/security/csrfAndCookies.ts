@@ -75,6 +75,8 @@ export function buildClearSessionCookieHeader(options: {
 export function isRequestHttps(req: Request, config: ServerConfig): boolean {
   if (config.nodeEnv === 'production') return true;
   if (req.secure) return true;
+  const proxyTrusted = config.trustProxyHops > 0 || config.trustedProxyIps.length > 0;
+  if (!proxyTrusted) return false;
   const proto = req.headers['x-forwarded-proto'];
   return typeof proto === 'string' && proto.split(',')[0].trim().toLowerCase() === 'https';
 }
@@ -114,7 +116,11 @@ export function verifyCsrfForAuthenticatedSession(
   const origin = req.headers.origin;
   if (typeof origin === 'string' && origin.trim().length > 0) {
     const cleanOrigin = origin.trim();
-    const host = (req.headers['x-forwarded-host'] as string | undefined) || req.headers.host || '';
+    const proxyTrusted = config.trustProxyHops > 0 || config.trustedProxyIps.length > 0;
+    const host =
+      (proxyTrusted ? (req.headers['x-forwarded-host'] as string | undefined) : undefined) ||
+      req.headers.host ||
+      '';
     const sameHostHttp = host ? `http://${host}` : '';
     const sameHostHttps = host ? `https://${host}` : '';
     const originAllowed =

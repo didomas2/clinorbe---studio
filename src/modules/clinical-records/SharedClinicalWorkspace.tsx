@@ -44,9 +44,10 @@ import {
 } from '@/src/domain/encounterWorkflowRules';
 import { classifyPatientAge } from '@/src/domain/patientValidation';
 import {
+  TELECONSULTATION_HTTPS_TRUST_NOTICE,
   TELECONSULTATION_LINK_OPEN_NOTICE,
   buildTeleconsultationCopyText,
-  isSafeExternalHttpsHref,
+  inspectSafeTeleconsultationUrl,
   isTeleconsultationAppointment,
 } from '@/src/domain/teleconsultationRules';
 import { computeTreatmentPlanProgress } from '@/src/domain/treatmentPlanRules';
@@ -692,7 +693,7 @@ export function SharedClinicalWorkspace({
 
           {isTeleconsultationAppointment(verifiedEncounterAppointment) && (() => {
             const tele = verifiedEncounterAppointment.teleconsultation;
-            const safeUrl = isSafeExternalHttpsHref(tele?.meetingUrl);
+            const urlInfo = inspectSafeTeleconsultationUrl(tele?.meetingUrl);
             const handleCopyTele = async () => {
               const text = buildTeleconsultationCopyText({
                 appointment: verifiedEncounterAppointment,
@@ -701,8 +702,28 @@ export function SharedClinicalWorkspace({
                 clinicName: snapshot.clinic.tradeName || snapshot.clinic.name,
               });
               try {
+                let copied = false;
                 if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
                   await navigator.clipboard.writeText(text);
+                  copied = true;
+                } else if (typeof document !== 'undefined') {
+                  const ta = document.createElement('textarea');
+                  ta.value = text;
+                  ta.setAttribute('readonly', 'true');
+                  ta.style.position = 'fixed';
+                  ta.style.opacity = '0';
+                  document.body.appendChild(ta);
+                  ta.select();
+                  copied = document.execCommand('copy');
+                  document.body.removeChild(ta);
+                }
+                if (!copied) {
+                  showToast({
+                    variant: 'error',
+                    title: 'Não foi possível copiar automaticamente',
+                    description: 'Copie o link HTTPS exibido manualmente.',
+                  });
+                  return;
                 }
                 showToast({
                   variant: 'success',
@@ -736,8 +757,15 @@ export function SharedClinicalWorkspace({
                       {tele.guardianRelationship ? ` (${tele.guardianRelationship})` : ''}
                     </span>
                   )}
+                  {urlInfo && (
+                    <span className="text-[11px] text-[#172B3A]">
+                      Domínio de destino:{' '}
+                      <strong className="font-mono">{urlInfo.hostname}</strong>
+                    </span>
+                  )}
                   <span className="text-[11px] text-[#64748B]">
-                    {TELECONSULTATION_LINK_OPEN_NOTICE}
+                    {TELECONSULTATION_LINK_OPEN_NOTICE}{' '}
+                    {urlInfo ? TELECONSULTATION_HTTPS_TRUST_NOTICE : ''}
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -749,9 +777,9 @@ export function SharedClinicalWorkspace({
                     <Copy className="w-3 h-3" />
                     <span>Copiar detalhes</span>
                   </button>
-                  {safeUrl ? (
+                  {urlInfo ? (
                     <a
-                      href={safeUrl}
+                      href={urlInfo.url}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-violet-700 text-white font-medium hover:bg-violet-800"

@@ -1,7 +1,7 @@
 {
   "name": "healthtech-demo",
   "private": true,
-  "version": "0.12.29",
+  "version": "0.13.0",
   "type": "module",
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",
@@ -35,8 +35,10 @@
     "test:persistence-backup": "tsx --tsconfig tsconfig.json --test tests/persistenceBackupRecovery.test.ts",
     "test:cz-validation": "tsx --tsconfig tsconfig.json --test tests/customerZeroIntegratedValidation.test.ts",
     "test:i014-i015": "tsx --tsconfig tsconfig.json --test tests/executiveDashboardAndTeleconsultation.test.ts",
+    "test:est-002": "tsx --tsconfig tsconfig.json --test tests/functionalStabilizationEst002.test.ts",
+    "test:turnstile-auth": "tsx --tsconfig tsconfig.json --test tests/turnstileAndAuthHardening.test.ts",
     "test:pg": "tsx --tsconfig tsconfig.json --test tests/postgresIntegration.test.ts",
-    "test": "tsx --tsconfig tsconfig.json --test tests/financialStabilization.test.ts tests/pricingEngine.test.ts tests/surgeryModule.test.ts tests/inventoryModule.test.ts tests/crmModule.test.ts tests/analyticsModule.test.ts tests/integrationFlows.test.ts tests/backendApi.test.ts tests/securityAuth.test.ts tests/organizationModule.test.ts tests/insuranceModule.test.ts tests/documentCenterModule.test.ts tests/documentControlAndAttachments.test.ts tests/patientClinicalIntegrity.test.ts tests/agendaPreferencesAndScheduling.test.ts tests/quickPatientRegistration.test.ts tests/encounterWorkflow.test.ts tests/anamnesisAndClinicalAlerts.test.ts tests/odontogramAndTreatmentPlanning.test.ts tests/quotationsAndContracts.test.ts tests/financePricingProfitability.test.ts tests/inventoryExecutionAndIntegration.test.ts tests/crmFollowUpAndPipeline.test.ts tests/insuranceExecutionAndBilling.test.ts tests/clinicalDocumentsAndTemplates.test.ts tests/teamsPermissionsGovernance.test.ts tests/persistenceBackupRecovery.test.ts tests/customerZeroIntegratedValidation.test.ts tests/executiveDashboardAndTeleconsultation.test.ts tests/postgresIntegration.test.ts"
+    "test": "tsx --tsconfig tsconfig.json --test tests/financialStabilization.test.ts tests/pricingEngine.test.ts tests/surgeryModule.test.ts tests/inventoryModule.test.ts tests/crmModule.test.ts tests/analyticsModule.test.ts tests/integrationFlows.test.ts tests/backendApi.test.ts tests/securityAuth.test.ts tests/organizationModule.test.ts tests/insuranceModule.test.ts tests/documentCenterModule.test.ts tests/documentControlAndAttachments.test.ts tests/patientClinicalIntegrity.test.ts tests/agendaPreferencesAndScheduling.test.ts tests/quickPatientRegistration.test.ts tests/encounterWorkflow.test.ts tests/anamnesisAndClinicalAlerts.test.ts tests/odontogramAndTreatmentPlanning.test.ts tests/quotationsAndContracts.test.ts tests/financePricingProfitability.test.ts tests/inventoryExecutionAndIntegration.test.ts tests/crmFollowUpAndPipeline.test.ts tests/insuranceExecutionAndBilling.test.ts tests/clinicalDocumentsAndTemplates.test.ts tests/teamsPermissionsGovernance.test.ts tests/persistenceBackupRecovery.test.ts tests/customerZeroIntegratedValidation.test.ts tests/executiveDashboardAndTeleconsultation.test.ts tests/functionalStabilizationEst002.test.ts tests/turnstileAndAuthHardening.test.ts tests/postgresIntegration.test.ts"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.3",

@@ -103,11 +103,11 @@ export function DocumentCenterPage() {
   const { tab } = useParams<{ tab?: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { activeProfessional, hasPermission } = useSession();
+  const { activeProfessional, effectivePermissions, hasPermission } = useSession();
 
   const canViewClinicalDocs = hasPermission('documents.view');
   const canGenerate = hasPermission('documents.generate');
-  const canFinalize = hasPermission('documents.finalize') || canGenerate;
+  const canFinalize = hasPermission('documents.finalize');
   const canManageTemplates = hasPermission('documents.templates.manage');
   const canManageContracts = hasPermission('documents.contracts.manage');
   const canManageConsents = hasPermission('documents.consents.manage');
@@ -402,10 +402,12 @@ export function DocumentCenterPage() {
             prescriptionItems: values.prescriptionItems,
             finalize: values.finalize,
             finalizedByName: activeProfessional?.name,
+            effectivePermissions,
           })
         : await documentCenterService.createDocument({
             ...values,
             finalizedByName: activeProfessional?.name,
+            effectivePermissions,
           });
 
       if (!res.ok) {
@@ -434,7 +436,8 @@ export function DocumentCenterPage() {
     try {
       const res = await documentCenterService.finalizeDraftDocument(
         confirmFinalizeDoc.id,
-        activeProfessional?.name
+        activeProfessional?.name,
+        effectivePermissions
       );
       if (!res.ok) {
         showFeedback(res.error ?? 'Não foi possível finalizar o rascunho.', true);
@@ -454,7 +457,10 @@ export function DocumentCenterPage() {
     if (!confirmDeleteDoc) return;
     setBusy(true);
     try {
-      const res = await documentCenterService.deleteDraftDocument(confirmDeleteDoc.id);
+      const res = await documentCenterService.deleteDraftDocument(
+        confirmDeleteDoc.id,
+        effectivePermissions
+      );
       if (!res.ok) {
         showFeedback(res.error ?? 'Não foi possível descartar o rascunho.', true);
       } else {
@@ -475,7 +481,8 @@ export function DocumentCenterPage() {
     try {
       const res = await documentCenterService.duplicateAsDraft(
         doc.id,
-        defaultProfessionalId || undefined
+        defaultProfessionalId || undefined,
+        effectivePermissions
       );
       if (!res.ok || !res.data) {
         showFeedback(res.error ?? 'Não foi possível duplicar o documento como rascunho.', true);
@@ -500,6 +507,7 @@ export function DocumentCenterPage() {
         amendmentReason: reason,
         professionalId: defaultProfessionalId || undefined,
         finalize: false,
+        effectivePermissions,
       });
       if (!res.ok || !res.data) {
         showFeedback(res.error ?? 'Não foi possível gerar o aditivo/nova versão.', true);
@@ -521,6 +529,7 @@ export function DocumentCenterPage() {
       const res = await documentCenterService.cancelDocument(doc.id, {
         reason,
         canceledByName: activeProfessional?.name,
+        effectivePermissions,
       });
       if (!res.ok) {
         showFeedback(res.error ?? 'Não foi possível cancelar o documento.', true);

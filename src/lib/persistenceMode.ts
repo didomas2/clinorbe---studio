@@ -147,6 +147,10 @@ export function isBackendPersistenceMode(mode: PersistenceMode = getPersistenceM
   return mode === 'backend_dev' || mode === 'production';
 }
 
+export function isProductionPersistenceMode(mode: PersistenceMode = getPersistenceMode()): boolean {
+  return mode === 'production';
+}
+
 /**
  * Garante que:
  * 1. O modo `production` jamais recorra silenciosamente ao LocalStorage.

@@ -344,7 +344,7 @@ export function AppointmentsPage() {
     const res = await organizationService.saveAgendaPreferences({
       userId: currentUserId,
       defaultAgendaView: nextDefaultView,
-      selectedLocationId: nextPreferences.selectedLocationId ?? locationFilter,
+      selectedLocationId: locationFilter,
       colorBy: nextPreferences.colorBy,
       colorOverrides: nextPreferences.colorOverrides ?? {},
       visibleFields: sanitizedVisibleFields,
@@ -362,7 +362,7 @@ export function AppointmentsPage() {
     setViewMode(resolveAgendaCalendarViewMode({ defaultAgendaView: nextDefaultView }));
     setAgendaPreferences({
       ...nextPreferences,
-      selectedLocationId: nextPreferences.selectedLocationId ?? locationFilter,
+      selectedLocationId: locationFilter,
       visibleFields: sanitizedVisibleFields,
     });
     await refresh();

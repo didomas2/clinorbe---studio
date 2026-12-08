@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, Tags, Trash2 } from 'lucide-react';
+import { useSession } from '@/src/app/SessionContext';
 import { useToast } from '@/src/app/ToastContext';
 import { Button } from '@/src/components/ui/Button';
 import { InputField, SelectField, TextareaField } from '@/src/components/ui/FormFields';
@@ -87,7 +88,9 @@ export function BudgetFormModal({
   onSaved,
 }: BudgetFormModalProps) {
   const { snapshot, refresh } = useClinicData();
+  const { effectivePermissions } = useSession();
   const { showToast } = useToast();
+  const submittingRef = useRef(false);
 
   const timezone = snapshot?.clinic.timezone ?? 'America/Maceio';
   const todayIso = getTodayIsoDate(timezone);
@@ -297,6 +300,7 @@ export function BudgetFormModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current) return;
 
     const parsedGlobalDiscount = parseOptionalCurrencyInputToCents(globalDiscountInput);
     if (parsedGlobalDiscount === null) {
@@ -352,6 +356,7 @@ export function BudgetFormModal({
       });
     }
 
+    submittingRef.current = true;
     setSaving(true);
     try {
       const payload = {
@@ -369,8 +374,8 @@ export function BudgetFormModal({
       };
 
       const res = editingBudget
-        ? await clinicService.updateBudget(editingBudget.id, payload)
-        : await clinicService.createBudget(payload);
+        ? await clinicService.updateBudget(editingBudget.id, payload, { effectivePermissions })
+        : await clinicService.createBudget(payload, { effectivePermissions });
 
       if (!res.ok || !res.data) {
         showToast({ variant: 'error', title: res.error ?? 'Falha ao salvar orçamento.' });
@@ -388,6 +393,7 @@ export function BudgetFormModal({
       onClose();
     } finally {
       setSaving(false);
+      submittingRef.current = false;
     }
   };
 
@@ -465,11 +471,13 @@ export function BudgetFormModal({
             value={status}
             onChange={(e) => setStatus(e.target.value as BudgetStatus)}
           >
-            {(Object.keys(BUDGET_STATUS_LABELS) as BudgetStatus[]).map((st) => (
-              <option key={st} value={st}>
-                {BUDGET_STATUS_LABELS[st]}
-              </option>
-            ))}
+            {(Object.keys(BUDGET_STATUS_LABELS) as BudgetStatus[])
+              .filter((st) => st !== 'aceito' || editingBudget?.status === 'aceito')
+              .map((st) => (
+                <option key={st} value={st}>
+                  {BUDGET_STATUS_LABELS[st]}
+                </option>
+              ))}
           </SelectField>
           <div className="grid grid-cols-2 gap-2">
             <InputField

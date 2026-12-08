@@ -1211,6 +1211,12 @@ export const insuranceBillingService = {
       (g) => g.id === input.guideId && g.organizationId === orgId
     );
     if (!guide) return { ok: false, error: 'Guia não encontrada na organização ativa.' };
+    if (guide.status === 'cancelada') {
+      return {
+        ok: false,
+        error: 'Não é possível registrar glosa em uma guia cancelada.',
+      };
+    }
 
     const item = guide.items.find((i) => i.id === input.guideItemId);
     if (!item) return { ok: false, error: 'Item da guia não encontrado.' };
@@ -1306,6 +1312,15 @@ export const insuranceBillingService = {
       (g) => g.id === input.glosaId && g.organizationId === orgId
     );
     if (!glosa) return { ok: false, error: 'Glosa não encontrada.' };
+    if (
+      glosa.status === 'recuperada_integralmente' ||
+      glosa.status === 'glosa_definitiva'
+    ) {
+      return {
+        ok: false,
+        error: 'Não é possível abrir recurso para uma glosa já encerrada.',
+      };
+    }
 
     if (input.contestedValueCents <= 0 || input.contestedValueCents > glosa.glosaValueCents) {
       return {

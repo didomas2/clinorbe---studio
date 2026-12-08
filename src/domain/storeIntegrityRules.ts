@@ -1,5 +1,10 @@
 import { isSafeMoneyCents } from '@/src/domain/financialMath';
-import { validateTeleconsultationUrl } from '@/src/domain/teleconsultationRules';
+import {
+  ACTIVE_TELECONSULTATION_STATUSES,
+  INCOMPATIBLE_TELECONSULTATION_APPOINTMENT_TYPES,
+  hasTeleconsultationMetadata,
+  validateTeleconsultationUrl,
+} from '@/src/domain/teleconsultationRules';
 import { isValidCivilDate } from '@/src/lib/date';
 import { StorageSchemaV1 } from '@/src/types/models';
 
@@ -252,12 +257,33 @@ export function validateStoreReferentialIntegrity(store: StorageSchemaV1): Store
     if (appt.modality !== undefined && appt.modality !== 'presencial' && appt.modality !== 'teleconsulta') {
       errors.push(`Agendamento ${appt.id} possui modalidade inválida (${String(appt.modality)}).`);
     }
+    const hasTeleMeta = hasTeleconsultationMetadata(appt.teleconsultation);
+    if (appt.type === 'teleconsulta' && appt.modality === 'presencial') {
+      errors.push(
+        `Agendamento ${appt.id} apresenta contradição: tipo "teleconsulta" com modalidade "presencial".`
+      );
+    }
+    if (
+      INCOMPATIBLE_TELECONSULTATION_APPOINTMENT_TYPES.has(appt.type) &&
+      (appt.modality === 'teleconsulta' || hasTeleMeta)
+    ) {
+      errors.push(
+        `Agendamento ${appt.id} apresenta contradição: tipo "${appt.type}" não pode ser combinado com teleconsulta.`
+      );
+    }
+    if (appt.modality === 'presencial' && hasTeleMeta) {
+      errors.push(
+        `Agendamento ${appt.id} apresenta contradição: modalidade "presencial" com metadados de teleconsulta.`
+      );
+    }
+
     const isTele = appt.modality === 'teleconsulta' || appt.type === 'teleconsulta';
-    if (isTele && appt.status !== 'cancelado') {
+    const isActiveTeleStatus = ACTIVE_TELECONSULTATION_STATUSES.has(appt.status);
+    if (isTele && isActiveTeleStatus) {
       const urlCheck = validateTeleconsultationUrl(appt.teleconsultation?.meetingUrl);
       if (!urlCheck.valid) {
         errors.push(
-          `Agendamento de teleconsulta ${appt.id} possui link inválido: ${urlCheck.error}`
+          `Agendamento de teleconsulta ativo ${appt.id} possui link inválido ou ausente: ${urlCheck.error}`
         );
       }
       if (
@@ -268,7 +294,7 @@ export function validateStoreReferentialIntegrity(store: StorageSchemaV1): Store
           `Agendamento de teleconsulta ${appt.id} indica participação de responsável sem nome informado.`
         );
       }
-    } else if (appt.teleconsultation?.meetingUrl) {
+    } else if (appt.teleconsultation?.meetingUrl?.trim()) {
       const urlCheck = validateTeleconsultationUrl(appt.teleconsultation.meetingUrl);
       if (!urlCheck.valid) {
         errors.push(

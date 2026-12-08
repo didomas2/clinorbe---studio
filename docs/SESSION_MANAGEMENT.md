@@ -1,4 +1,4 @@
-# HealthTech — Gestão de Sessões (`V0.9.7`)
+# Clinorbe (HealthTech) — Gestão de Sessões (`V0.13.0`)
 
 ## 1. Modelo Escolhido: Sessões Opacas Revogáveis no Servidor
 
@@ -39,7 +39,7 @@ A sessão (`session_token_hash`) e o token CSRF (`csrf_token_hash`) são **rotac
 
 Implementada em `verifyCsrfForAuthenticatedSession` (`server/src/security/csrfAndCookies.ts`):
 - Aplicada a **todos os métodos HTTP mutáveis** (`POST`, `PUT`, `PATCH`, `DELETE`) autenticados por cookie `ht_session`.
-- Valida o cabeçalho `Origin` (quando presente) contra `CORS_ALLOWED_ORIGINS` ou o próprio `Host` da requisição.
+- Valida o cabeçalho `Origin` (quando presente) contra `CORS_ALLOWED_ORIGINS` ou o próprio `Host` da requisição (usando `X-Forwarded-Host` somente quando `TRUST_PROXY_HOPS > 0` ou `TRUSTED_PROXY_IPS` estiver configurado).
 - Exige o cabeçalho `X-CSRF-Token` e compara `SHA-256(header)` com `auth_sessions.csrf_token_hash` em tempo constante (`timingSafeEqualHex`).
 - Requisições sem token, com token inválido ou com `Origin` externo não autorizado são bloqueadas com `HTTP 403 FORBIDDEN`.
 
@@ -50,3 +50,11 @@ Disponível na API e na interface (`/seguranca`):
 - `POST /api/v1/auth/logout`: revoga a sessão atual e limpa o cookie `ht_session`.
 - `POST /api/v1/auth/sessions/:id/revoke`: revoga uma sessão específica pertencente ao próprio usuário (retorna `404` para sessões de terceiros).
 - `POST /api/v1/auth/sessions/revoke-others`: encerra todas as demais sessões preservando a atual.
+
+## 6. Pré-condições de Emissão de Sessão, Proxy Confiável e Limitações Multi-Instância (`HT-DEV-SEG-001`)
+
+- **Nenhuma sessão após falha anti-bot**: quando o Cloudflare Turnstile está habilitado, nenhuma sessão ou cookie `ht_session` é emitido caso o token esteja ausente, malformado, expirado, com `hostname`/`action` divergentes, já consumido ou diante de falha/timeout do provedor.
+- **Proteção contra emissão dupla concorrente**: a reserva atômica do digest `SHA-256` em `turnstile_consumed_tokens` (`024_turnstile_replay_protection.sql`) garante que duas requisições simultâneas com o mesmo token não possam criar múltiplas sessões, inclusive entre réplicas compartilhando o mesmo PostgreSQL.
+- **Cabeçalhos de proxy**: `X-Forwarded-For`, `X-Forwarded-Proto` e `X-Forwarded-Host` são ignorados por padrão (`TRUST_PROXY_HOPS=0`) e só são considerados quando configurados explicitamente para proxies reversos confiáveis.
+- **Limitação do rate limiter em memória**: `SlidingWindowRateLimiter` possui teto de buckets e limpeza periódica, porém seu estado vive na memória de uma única instância Node.js. Para implantação horizontal com múltiplas réplicas em produção, substituir por armazenamento compartilhado/atômico (ex.: Redis) e/ou controles equivalentes no gateway de borda.
+

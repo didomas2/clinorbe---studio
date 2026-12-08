@@ -50,7 +50,8 @@ export function ClinicalNotesPanel({
   encounterAppointment = null,
 }: ClinicalNotesPanelProps) {
   const { snapshot, refresh } = useClinicData();
-  const { activeProfessional } = useSession();
+  const { activeProfessional, effectivePermissions, hasPermission } = useSession();
+  const canCreateNote = hasPermission('clinical_records.create');
   const { showToast } = useToast();
 
   const [modalOpen, setModalOpen] = useState(false);
@@ -250,6 +251,7 @@ export function ClinicalNotesPanel({
         parentNoteId: rectifyingParentNote?.id,
         preventDuplicateDraftForAppointment:
           !editingNote && !rectifyingParentNote && !allowSeparateEncounterEntry && Boolean(form.appointmentId),
+        effectivePermissions,
       });
       setConfirmFinalizeOpen(false);
 
@@ -299,49 +301,51 @@ export function ClinicalNotesPanel({
             retificações vinculadas.
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {activeEncounterAppointment ? (
-            <>
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() => openNewModal({ linkToEncounter: true })}
-                icon={<FilePlus2 className="w-4 h-4" />}
-              >
-                {existingEncounterDraft
-                  ? 'Continuar rascunho do atendimento'
-                  : 'Nova evolução do atendimento'}
-              </Button>
-              {existingEncounterDraft && (
+        {canCreateNote && (
+          <div className="flex flex-wrap items-center gap-2">
+            {activeEncounterAppointment ? (
+              <>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => openNewModal({ linkToEncounter: true })}
+                  icon={<FilePlus2 className="w-4 h-4" />}
+                >
+                  {existingEncounterDraft
+                    ? 'Continuar rascunho do atendimento'
+                    : 'Nova evolução do atendimento'}
+                </Button>
+                {existingEncounterDraft && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() =>
+                      openNewModal({ linkToEncounter: true, forceSeparateEntry: true })
+                    }
+                  >
+                    Nova entrada separada
+                  </Button>
+                )}
                 <Button
                   variant="secondary"
                   size="sm"
-                  onClick={() =>
-                    openNewModal({ linkToEncounter: true, forceSeparateEntry: true })
-                  }
+                  onClick={() => openNewModal({ linkToEncounter: false })}
                 >
-                  Nova entrada separada
+                  Evolução avulsa
                 </Button>
-              )}
+              </>
+            ) : (
               <Button
-                variant="secondary"
+                variant="primary"
                 size="sm"
                 onClick={() => openNewModal({ linkToEncounter: false })}
+                icon={<FilePlus2 className="w-4 h-4" />}
               >
-                Evolução avulsa
+                Nova evolução clínica
               </Button>
-            </>
-          ) : (
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={() => openNewModal({ linkToEncounter: false })}
-              icon={<FilePlus2 className="w-4 h-4" />}
-            >
-              Nova evolução clínica
-            </Button>
-          )}
-        </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Notes Timeline */}
@@ -351,9 +355,11 @@ export function ClinicalNotesPanel({
           title="Nenhuma evolução clínica registrada"
           description={`Ainda não existem evoluções clínicas vinculadas a ${patient.fullName}.`}
           action={
-            <Button variant="primary" size="sm" onClick={() => openNewModal()}>
-              Registrar primeira evolução
-            </Button>
+            canCreateNote ? (
+              <Button variant="primary" size="sm" onClick={() => openNewModal()}>
+                Registrar primeira evolução
+              </Button>
+            ) : undefined
           }
         />
       ) : (
@@ -431,27 +437,29 @@ export function ClinicalNotesPanel({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
-                    {!isFinalized ? (
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => openEditDraftModal(note)}
-                        icon={<Pencil className="w-3.5 h-3.5" />}
-                      >
-                        Editar rascunho
-                      </Button>
-                    ) : (
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => openNewModal({ parentToRectify: note })}
-                        icon={<CornerDownRight className="w-3.5 h-3.5" />}
-                      >
-                        Acrescentar retificação
-                      </Button>
-                    )}
-                  </div>
+                  {canCreateNote && (
+                    <div className="flex items-center gap-2 shrink-0">
+                      {!isFinalized ? (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => openEditDraftModal(note)}
+                          icon={<Pencil className="w-3.5 h-3.5" />}
+                        >
+                          Editar rascunho
+                        </Button>
+                      ) : (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => openNewModal({ parentToRectify: note })}
+                          icon={<CornerDownRight className="w-3.5 h-3.5" />}
+                        >
+                          Acrescentar retificação
+                        </Button>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {parentNote && (

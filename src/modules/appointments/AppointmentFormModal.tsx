@@ -18,7 +18,10 @@ import {
   validateAppointmentInput,
 } from '@/src/domain/appointmentRules';
 import {
+  INCOMPATIBLE_TELECONSULTATION_APPOINTMENT_TYPES,
+  TELECONSULTATION_HTTPS_TRUST_NOTICE,
   TELECONSULTATION_SCOPE_DISCLAIMER,
+  inspectSafeTeleconsultationUrl,
   resolveAppointmentModality,
 } from '@/src/domain/teleconsultationRules';
 import { OutOfScheduleConfirmationInput } from '@/src/domain/availabilityRules';
@@ -998,6 +1001,20 @@ export function AppointmentFormModal({
                       guardianParticipation: false,
                     },
                   }));
+                  setErrors((prev) => ({ ...prev, modality: '' }));
+                } else if (INCOMPATIBLE_TELECONSULTATION_APPOINTMENT_TYPES.has(nextType)) {
+                  setForm((prev) => ({
+                    ...prev,
+                    type: nextType,
+                    modality: 'presencial',
+                    teleconsultation: undefined,
+                  }));
+                  setErrors((prev) => ({
+                    ...prev,
+                    modality: '',
+                    teleconsultationUrl: '',
+                    teleconsultationGuardianName: '',
+                  }));
                 } else {
                   updateFormField('type', nextType);
                 }
@@ -1015,6 +1032,7 @@ export function AppointmentFormModal({
               label="Modalidade do atendimento"
               required
               value={form.modality ?? 'presencial'}
+              error={errors.modality}
               onChange={(e) => {
                 const nextModality = e.target.value as AppointmentModality;
                 setForm((prev) => ({
@@ -1023,7 +1041,10 @@ export function AppointmentFormModal({
                   type:
                     nextModality === 'presencial' && prev.type === 'teleconsulta'
                       ? 'consulta'
-                      : prev.type,
+                      : nextModality === 'teleconsulta' &&
+                          INCOMPATIBLE_TELECONSULTATION_APPOINTMENT_TYPES.has(prev.type)
+                        ? 'consulta'
+                        : prev.type,
                   teleconsultation:
                     nextModality === 'teleconsulta'
                       ? prev.teleconsultation ?? {
@@ -1035,6 +1056,7 @@ export function AppointmentFormModal({
                 }));
                 setErrors((prev) => ({
                   ...prev,
+                  modality: '',
                   teleconsultationUrl: '',
                   teleconsultationGuardianName: '',
                 }));
@@ -1116,7 +1138,7 @@ export function AppointmentFormModal({
                   </p>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="sm:col-span-2">
+                    <div className="sm:col-span-2 space-y-1.5">
                       <InputField
                         id="appt-teleconsultation-url"
                         label="Link HTTPS da reunião"
@@ -1127,6 +1149,18 @@ export function AppointmentFormModal({
                         onChange={(e) => updateTeleField('meetingUrl', e.target.value)}
                         error={errors.teleconsultationUrl}
                       />
+                      {(() => {
+                        const inspected = inspectSafeTeleconsultationUrl(tele.meetingUrl);
+                        return inspected ? (
+                          <p className="text-[11px] text-emerald-900 bg-emerald-50 border border-emerald-200 rounded px-2 py-1">
+                            Domínio real de destino identificado:{' '}
+                            <strong className="font-mono">{inspected.hostname}</strong>
+                          </p>
+                        ) : null;
+                      })()}
+                      <p className="text-[11px] text-[#64748B] leading-relaxed">
+                        {TELECONSULTATION_HTTPS_TRUST_NOTICE}
+                      </p>
                     </div>
 
                     <InputField

@@ -1102,14 +1102,50 @@ export const clinicService = {
     }
 
     const now = new Date().toISOString();
-    const resolvedLocationId =
-      input.serviceLocationId !== undefined ? input.serviceLocationId : existing.serviceLocationId;
-    const resolvedRoomId = input.roomId !== undefined ? input.roomId : existing.roomId;
-    const resolvedResourceIds =
-      input.reservedResourceIds !== undefined
-        ? input.reservedResourceIds
-        : existing.reservedResourceIds;
-    const resolvedTeamId = input.teamId !== undefined ? input.teamId : existing.teamId;
+    const hasOwn = <K extends keyof AppointmentInput>(key: K): boolean =>
+      Object.prototype.hasOwnProperty.call(input, key);
+
+    const resolvedLocationId = hasOwn('serviceLocationId')
+      ? input.serviceLocationId || undefined
+      : existing.serviceLocationId;
+
+    let resolvedRoomId = hasOwn('roomId') ? input.roomId || undefined : existing.roomId;
+    if (
+      resolvedLocationId !== existing.serviceLocationId &&
+      !hasOwn('roomId') &&
+      resolvedRoomId
+    ) {
+      const roomMatchesLocation =
+        Boolean(resolvedLocationId) &&
+        (store.careRooms ?? []).some(
+          (r) =>
+            r.id === resolvedRoomId &&
+            r.organizationId === existing.organizationId &&
+            r.serviceLocationId === resolvedLocationId
+        );
+      if (!roomMatchesLocation) {
+        resolvedRoomId = undefined;
+      }
+    }
+
+    const resolvedResourceIds = hasOwn('reservedResourceIds')
+      ? input.reservedResourceIds
+      : existing.reservedResourceIds;
+    const resolvedTeamId = hasOwn('teamId') ? input.teamId || undefined : existing.teamId;
+
+    const effectiveBillingType = input.billingType ?? existing.billingType ?? 'particular';
+    const resolvedPatientInsuranceId =
+      effectiveBillingType === 'particular'
+        ? undefined
+        : hasOwn('patientInsuranceId')
+          ? input.patientInsuranceId || undefined
+          : existing.patientInsuranceId;
+    const resolvedAuthorizationRequestId =
+      effectiveBillingType === 'particular'
+        ? undefined
+        : hasOwn('authorizationRequestId')
+          ? input.authorizationRequestId || undefined
+          : existing.authorizationRequestId;
 
     const resourceSync = validateAndPlanAppointmentResourceSync({
       organizationId: existing.organizationId,
@@ -1156,15 +1192,9 @@ export const clinicService = {
       roomId: resolvedRoomId || undefined,
       reservedResourceIds: resolvedResourceIds?.length ? [...resolvedResourceIds] : undefined,
       teamId: resolvedTeamId || undefined,
-      billingType: input.billingType ?? existing.billingType ?? 'particular',
-      patientInsuranceId:
-        input.patientInsuranceId !== undefined
-          ? input.patientInsuranceId || undefined
-          : existing.patientInsuranceId,
-      authorizationRequestId:
-        input.authorizationRequestId !== undefined
-          ? input.authorizationRequestId || undefined
-          : existing.authorizationRequestId,
+      billingType: effectiveBillingType,
+      patientInsuranceId: resolvedPatientInsuranceId,
+      authorizationRequestId: resolvedAuthorizationRequestId,
       overbooking: resolvedOverbooking,
       outOfSchedule: finalOutOfSchedule,
       flexibleBlockException: finalFlexibleException,
@@ -1890,10 +1920,20 @@ export const clinicService = {
     finalize: boolean;
     parentNoteId?: EntityId;
     preventDuplicateDraftForAppointment?: boolean;
+    effectivePermissions?: readonly PermissionCode[];
   }): Promise<RepositoryResult<ClinicalNote>> {
     const crossModuleError = getIncompatibleCrossModuleWriteError('clinical_records');
     if (crossModuleError) {
       return { ok: false, error: crossModuleError };
+    }
+    if (
+      params.effectivePermissions &&
+      !params.effectivePermissions.includes('clinical_records.create')
+    ) {
+      return {
+        ok: false,
+        error: 'Permissão insuficiente para registrar ou editar evoluções clínicas.',
+      };
     }
     if (params.noteId !== undefined && !isValidEntityId(params.noteId)) {
       return { ok: false, error: 'Identificador da evolução clínica inválido.' };
@@ -7093,7 +7133,25 @@ export const clinicService = {
           'Orçamento já convertido em conta a receber permanece com status comercial aceito. Gerencie o título em Contas a receber.',
       };
     }
+    if (existing.status === 'aceito' && status !== 'aceito' && status !== 'cancelado') {
+      return {
+        ok: false,
+        error:
+          'Orçamento já aceito não pode retornar para rascunho ou negociação. Cancele o orçamento ou gere uma nova revisão.',
+      };
+    }
     if (status === 'aceito') {
+      if (
+        existing.status === 'cancelado' ||
+        existing.status === 'recusado' ||
+        existing.status === 'expirado'
+      ) {
+        return {
+          ok: false,
+          error:
+            'Orçamentos cancelados, recusados ou expirados não podem ser aceitos diretamente. Crie uma nova revisão comercial.',
+        };
+      }
       if (existing.status === 'aceito' || existing.acceptedAt) {
         return {
           ok: false,
@@ -7120,6 +7178,25 @@ export const clinicService = {
       ...existing,
       status,
       acceptedAt: status === 'aceito' ? (existing.acceptedAt ?? now) : existing.acceptedAt,
+      acceptedItemIds:
+        status === 'aceito'
+          ? (existing.acceptedItemIds ?? existing.items.map((it) => it.id))
+          : existing.acceptedItemIds,
+      acceptedSubtotalCents:
+        status === 'aceito'
+          ? (existing.acceptedSubtotalCents ?? existing.subtotalCents)
+          : existing.acceptedSubtotalCents,
+      acceptedDiscountCents:
+        status === 'aceito'
+          ? (existing.acceptedDiscountCents ??
+            existing.itemDiscountsTotalCents + existing.globalDiscountCents)
+          : existing.acceptedDiscountCents,
+      acceptedTotalCents:
+        status === 'aceito'
+          ? (existing.acceptedTotalCents ?? existing.netTotalCents)
+          : existing.acceptedTotalCents,
+      partialAcceptance:
+        status === 'aceito' ? (existing.partialAcceptance ?? false) : existing.partialAcceptance,
       updatedAt: now,
     };
 

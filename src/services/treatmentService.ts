@@ -710,6 +710,12 @@ export const treatmentService = {
         error: 'Acesso negado: o plano de tratamento não pertence à organização/clínica ativa.',
       };
     }
+    if (existing.status === 'cancelado') {
+      return {
+        ok: false,
+        error: 'Não é possível concluir etapas de um plano de tratamento cancelado.',
+      };
+    }
     const stage = existing.stages.find((s) => s.id === stageId);
     if (!stage) {
       return { ok: false, error: 'Etapa do plano não encontrada.' };

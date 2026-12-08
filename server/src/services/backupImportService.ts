@@ -523,9 +523,15 @@ export async function runDemoBackupImportPipeline(options: {
     }
 
     for (const appt of store.appointments) {
+      const resolvedModality =
+        appt.modality ?? (appt.type === 'teleconsulta' ? 'teleconsulta' : 'presencial');
+      const resolvedTeleJson =
+        resolvedModality === 'teleconsulta' && appt.teleconsultation
+          ? JSON.stringify(appt.teleconsultation)
+          : null;
       const res = await client.query(
-        `INSERT INTO appointments (id, organization_id, clinic_id, patient_id, professional_id, appointment_date, start_time, end_time, type, status, notes, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6::date, $7::time, $8::time, $9, $10, $11, $12::timestamptz, $13::timestamptz)
+        `INSERT INTO appointments (id, organization_id, clinic_id, patient_id, professional_id, appointment_date, start_time, end_time, type, status, notes, modality, teleconsultation_json, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6::date, $7::time, $8::time, $9, $10, $11, $12, $13::jsonb, $14::timestamptz, $15::timestamptz)
          ON CONFLICT (id) DO NOTHING`,
         [
           registerId('appointment', appt.id),
@@ -539,6 +545,8 @@ export async function runDemoBackupImportPipeline(options: {
           appt.type,
           appt.status,
           appt.notes ?? '',
+          resolvedModality,
+          resolvedTeleJson,
           appt.createdAt,
           appt.updatedAt,
         ]

@@ -210,6 +210,25 @@ export interface MfaStatusPayload {
   implementationNote: string;
 }
 
+export type TurnstileAction =
+  | 'login'
+  | 'password_reset_request'
+  | 'password_reset_confirm';
+
+export interface BotProtectionPublicConfig {
+  enabled: boolean;
+  provider: 'cloudflare_turnstile';
+  mode: 'managed';
+  siteKey?: string;
+  actions: {
+    login: 'login';
+    passwordResetRequest: 'password_reset_request';
+    passwordResetConfirm: 'password_reset_confirm';
+  };
+  privacyPolicyUrl: string;
+  usingOfficialTestKeys?: boolean;
+}
+
 export type SecurityAuditCategory =
   | 'authentication'
   | 'session'

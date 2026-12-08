@@ -19,6 +19,7 @@ import {
   isRequestHttps,
   verifyCsrfForAuthenticatedSession,
 } from '../security/csrfAndCookies';
+import { extractTrustedClientIp } from '../security/rateLimiter';
 import type { AuthService } from '../services/authService';
 
 const VALID_ROLE_CODES = new Set<string>(Object.keys(ROLE_CATALOG));
@@ -52,12 +53,17 @@ function asyncRoute(
   };
 }
 
-function getClientIp(req: Request): string {
-  const forwarded = req.headers['x-forwarded-for'];
-  if (typeof forwarded === 'string' && forwarded.trim()) {
-    return forwarded.split(',')[0].trim();
-  }
-  return req.socket?.remoteAddress || 'unknown';
+function getClientIp(req: Request, config: ServerConfig): string {
+  return extractTrustedClientIp(
+    {
+      remoteAddress: req.socket?.remoteAddress,
+      forwardedForHeader: req.headers['x-forwarded-for'],
+    },
+    {
+      trustProxyHops: config.trustProxyHops,
+      trustedProxyIps: config.trustedProxyIps,
+    }
+  );
 }
 
 function createRequireAuthSession(authService: AuthService, config: ServerConfig) {
@@ -113,19 +119,29 @@ export function createAuthRouter(
   const router = Router();
   const requireAuth = createRequireAuthSession(authService, config);
 
+  // --- GET /api/v1/auth/bot-protection ---
+  // Expõe apenas metadados públicos (siteKey/status/policy URL) — NUNCA segredos
+  router.get(
+    '/auth/bot-protection',
+    asyncRoute(async (req, res) => {
+      sendOk(req, res, config.persistenceMode, authService.getBotProtectionPublicConfig());
+    })
+  );
+
   // --- POST /api/v1/auth/login ---
   router.post(
     '/auth/login',
     asyncRoute(async (req, res) => {
       const body = assertPlainObject(req.body);
-      assertAllowedKeys(body, new Set(['email', 'password']));
+      assertAllowedKeys(body, new Set(['email', 'password', 'turnstileToken']));
       const email = assertNonEmptyString(body.email, 'email', 160);
       const password = assertNonEmptyString(body.password, 'password', 256);
 
       const result = await authService.login({
         email,
         password,
-        ipAddress: getClientIp(req),
+        turnstileToken: body.turnstileToken,
+        ipAddress: getClientIp(req, config),
         userAgent: typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : undefined,
         correlationId: req.requestId,
       });
@@ -146,11 +162,12 @@ export function createAuthRouter(
     '/auth/password-reset/request',
     asyncRoute(async (req, res) => {
       const body = assertPlainObject(req.body);
-      assertAllowedKeys(body, new Set(['email']));
+      assertAllowedKeys(body, new Set(['email', 'turnstileToken']));
       const email = assertNonEmptyString(body.email, 'email', 160);
       const result = await authService.requestPasswordReset({
         email,
-        ipAddress: getClientIp(req),
+        turnstileToken: body.turnstileToken,
+        ipAddress: getClientIp(req, config),
         correlationId: req.requestId,
       });
       sendOk(req, res, config.persistenceMode, result);
@@ -162,12 +179,14 @@ export function createAuthRouter(
     '/auth/password-reset/confirm',
     asyncRoute(async (req, res) => {
       const body = assertPlainObject(req.body);
-      assertAllowedKeys(body, new Set(['token', 'newPassword']));
+      assertAllowedKeys(body, new Set(['token', 'newPassword', 'turnstileToken']));
       const token = assertNonEmptyString(body.token, 'token', 256);
       const newPassword = assertNonEmptyString(body.newPassword, 'newPassword', 256);
       const result = await authService.confirmPasswordReset({
         token,
         newPassword,
+        turnstileToken: body.turnstileToken,
+        ipAddress: getClientIp(req, config),
         correlationId: req.requestId,
       });
       sendOk(req, res, config.persistenceMode, result);

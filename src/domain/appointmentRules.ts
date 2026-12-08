@@ -18,7 +18,9 @@ import {
 } from '@/src/lib/date';
 import { DEFAULT_LOCALE_CONFIG } from '@/src/lib/locale';
 import {
+  HISTORICAL_OR_TERMINAL_APPOINTMENT_STATUSES,
   TeleconsultationInput,
+  hasTeleconsultationMetadata,
   validateTeleconsultationInput,
 } from '@/src/domain/teleconsultationRules';
 import {
@@ -350,15 +352,24 @@ export function validateAppointmentInput(
   let resolvedFlexibleBlockException: FlexibleBlockExceptionAuthorization | undefined;
 
   const targetPatient = options?.patients?.find((p) => p.id === input.patientId) ?? null;
+  const editingExisting = editingAppointmentId
+    ? existingAppointments.find((a) => a.id === editingAppointmentId)
+    : undefined;
+  const isHistoricalLegacy = Boolean(
+    editingExisting &&
+      HISTORICAL_OR_TERMINAL_APPOINTMENT_STATUSES.has(editingExisting.status) &&
+      HISTORICAL_OR_TERMINAL_APPOINTMENT_STATUSES.has(input.status) &&
+      !hasTeleconsultationMetadata(editingExisting.teleconsultation)
+  );
   const teleEval = validateTeleconsultationInput({
     modality: input.modality,
     appointmentType: input.type,
+    appointmentStatus: input.status,
     teleconsultation: input.teleconsultation,
     patient: targetPatient,
+    isHistoricalLegacy,
   });
-  if (input.status !== 'cancelado') {
-    Object.assign(errors, teleEval.errors);
-  }
+  Object.assign(errors, teleEval.errors);
   const resolvedModality = teleEval.normalizedModality;
   const resolvedTeleconsultation =
     resolvedModality === 'teleconsulta' ? teleEval.normalizedDetails : undefined;

@@ -288,17 +288,25 @@ export function PatientProfilePage() {
   );
 
   const canViewClinicalSummary = canViewClinicalAlerts(effectivePermissions);
+  const canViewClinicalRecords = effectivePermissions.includes('clinical_records.view');
+  const canCreateClinicalNote = effectivePermissions.includes('clinical_records.create');
 
   const tabs: Array<{ id: ProfileTab; label: string }> = [
     { id: 'resumo', label: 'Resumo' },
-    { id: 'prontuario', label: 'Prontuário completo' },
+    ...(canViewClinicalRecords
+      ? [{ id: 'prontuario' as const, label: 'Prontuário completo' }]
+      : []),
     { id: 'dados', label: 'Cadastro' },
     {
       id: 'responsaveis',
       label: `Responsáveis e contatos (${contactsList.length || (patient.guardianName ? 1 : 0)})`,
     },
-    { id: 'anamnese', label: 'Anamnese' },
-    { id: 'evolucoes', label: `Evoluções clínicas (${patientNotes.length})` },
+    ...(canViewClinicalRecords
+      ? [
+          { id: 'anamnese' as const, label: 'Anamnese' },
+          { id: 'evolucoes' as const, label: `Evoluções clínicas (${patientNotes.length})` },
+        ]
+      : []),
     { id: 'agendamentos', label: `Agendamentos (${patientAppointments.length})` },
     { id: 'planos', label: `Planos de tratamento (${patientPlans.length})` },
     { id: 'cirurgias', label: `Cirurgias (${patientSurgeriesCount})` },
@@ -426,17 +434,19 @@ export function PatientProfilePage() {
             >
               Agendar atendimento
             </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={() => {
-                setActiveTab('evolucoes');
-                setTriggerNewNote(true);
-              }}
-              icon={<FilePlus2 className="w-3.5 h-3.5" />}
-            >
-              Registrar evolução
-            </Button>
+            {canViewClinicalRecords && canCreateClinicalNote && (
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => {
+                  setActiveTab('evolucoes');
+                  setTriggerNewNote(true);
+                }}
+                icon={<FilePlus2 className="w-3.5 h-3.5" />}
+              >
+                Registrar evolução
+              </Button>
+            )}
           </div>
         </div>
 
@@ -882,15 +892,21 @@ export function PatientProfilePage() {
         </div>
       )}
 
-      {activeTab === 'prontuario' && (
-        <SharedClinicalWorkspace
-          key={`${patient.id}-${verifiedEncounterAppointment?.id ?? 'free'}-${initialClinicalArea}`}
-          patient={patient}
-          initialArea={initialClinicalArea}
-          encounterAppointment={verifiedEncounterAppointment}
-          returnToAgendaUrl={fromParam === 'agenda' ? '/agenda' : '/agenda'}
-        />
-      )}
+      {activeTab === 'prontuario' &&
+        (canViewClinicalRecords ? (
+          <SharedClinicalWorkspace
+            key={`${patient.id}-${verifiedEncounterAppointment?.id ?? 'free'}-${initialClinicalArea}`}
+            patient={patient}
+            initialArea={initialClinicalArea}
+            encounterAppointment={verifiedEncounterAppointment}
+            returnToAgendaUrl={fromParam === 'agenda' ? '/agenda' : '/agenda'}
+          />
+        ) : (
+          <section className="bg-white border border-slate-200 rounded-xl p-6 text-xs text-[#64748B]">
+            Acesso restrito: seu perfil atual não possui permissão para visualizar o prontuário
+            clínico deste paciente.
+          </section>
+        ))}
 
       {activeTab === 'dados' && (
         <section className="bg-white border border-slate-200 rounded-xl p-6">
@@ -1170,22 +1186,34 @@ export function PatientProfilePage() {
         </section>
       )}
 
-      {activeTab === 'anamnese' && (
-        <div className="space-y-5">
-          <ClinicalAlertsPanel patient={patient} compact />
-          <TemplateAnamnesisPanel patient={patient} preferredTargetKind="anamnese" />
-          <AnamnesisPanel patient={patient} />
-        </div>
-      )}
+      {activeTab === 'anamnese' &&
+        (canViewClinicalRecords ? (
+          <div className="space-y-5">
+            <ClinicalAlertsPanel patient={patient} compact />
+            <TemplateAnamnesisPanel patient={patient} preferredTargetKind="anamnese" />
+            <AnamnesisPanel patient={patient} />
+          </div>
+        ) : (
+          <section className="bg-white border border-slate-200 rounded-xl p-6 text-xs text-[#64748B]">
+            Acesso restrito: seu perfil atual não possui permissão para visualizar a anamnese deste
+            paciente.
+          </section>
+        ))}
 
-      {activeTab === 'evolucoes' && (
-        <ClinicalNotesPanel
-          patient={patient}
-          autoOpenNew={triggerNewNote}
-          onAutoOpenHandled={() => setTriggerNewNote(false)}
-          encounterAppointment={verifiedEncounterAppointment}
-        />
-      )}
+      {activeTab === 'evolucoes' &&
+        (canViewClinicalRecords ? (
+          <ClinicalNotesPanel
+            patient={patient}
+            autoOpenNew={triggerNewNote && canCreateClinicalNote}
+            onAutoOpenHandled={() => setTriggerNewNote(false)}
+            encounterAppointment={verifiedEncounterAppointment}
+          />
+        ) : (
+          <section className="bg-white border border-slate-200 rounded-xl p-6 text-xs text-[#64748B]">
+            Acesso restrito: seu perfil atual não possui permissão para visualizar as evoluções
+            clínicas deste paciente.
+          </section>
+        ))}
 
       {activeTab === 'agendamentos' && (
         <div className="space-y-4">

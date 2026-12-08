@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useSession } from '@/src/app/SessionContext';
 import { useToast } from '@/src/app/ToastContext';
 import { Button } from '@/src/components/ui/Button';
 import { InputField, SelectField, TextareaField } from '@/src/components/ui/FormFields';
@@ -23,7 +24,9 @@ interface BudgetConvertModalProps {
 
 export function BudgetConvertModal({ budget, onClose, onConverted }: BudgetConvertModalProps) {
   const { snapshot, refresh } = useClinicData();
+  const { effectivePermissions } = useSession();
   const { showToast } = useToast();
+  const submittingRef = useRef(false);
 
   const timezone = snapshot?.clinic.timezone ?? 'America/Maceio';
   const todayIso = getTodayIsoDate(timezone);
@@ -117,6 +120,8 @@ export function BudgetConvertModal({ budget, onClose, onConverted }: BudgetConve
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current) return;
+
     const down = parseOptionalCurrencyInputToCents(downPaymentInput);
     if (down === null) {
       showToast({
@@ -127,24 +132,29 @@ export function BudgetConvertModal({ budget, onClose, onConverted }: BudgetConve
       return;
     }
 
+    submittingRef.current = true;
     setSaving(true);
     try {
       const count = Number(installmentCount) || 1;
       const interval = Number(intervalDays) || 30;
 
-      const res = await clinicService.convertBudgetToReceivables(budget.id, {
-        categoryId,
-        costCenterId: costCenterId || undefined,
-        issueDate,
-        competenceDate,
-        firstDueDate,
-        installmentCount: count,
-        downPaymentCents: down,
-        intervalDays: interval,
-        paymentMethodId: paymentMethodId || undefined,
-        financialResponsibleName: financialResponsibleName || undefined,
-        notes: notes || undefined,
-      });
+      const res = await clinicService.convertBudgetToReceivables(
+        budget.id,
+        {
+          categoryId,
+          costCenterId: costCenterId || undefined,
+          issueDate,
+          competenceDate,
+          firstDueDate,
+          installmentCount: count,
+          downPaymentCents: down,
+          intervalDays: interval,
+          paymentMethodId: paymentMethodId || undefined,
+          financialResponsibleName: financialResponsibleName || undefined,
+          notes: notes || undefined,
+        },
+        { effectivePermissions }
+      );
 
       if (!res.ok || !res.data) {
         showToast({
@@ -163,6 +173,7 @@ export function BudgetConvertModal({ budget, onClose, onConverted }: BudgetConve
       onClose();
     } finally {
       setSaving(false);
+      submittingRef.current = false;
     }
   };
 
@@ -204,8 +215,8 @@ export function BudgetConvertModal({ budget, onClose, onConverted }: BudgetConve
             </span>
           </div>
           <p className="text-[11px] text-[#64748B] pt-1">
-            Esta conversão marca o orçamento como aceito (comercial demo) e cria apenas o título em
-            Contas a receber — não registra recebimento em caixa nem conclui etapas clínicas.
+            Esta conversão gera apenas o título em Contas a receber a partir do orçamento já aceito
+            (comercial demo) — não registra recebimento em caixa nem conclui etapas clínicas.
           </p>
         </div>
 

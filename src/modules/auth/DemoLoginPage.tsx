@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -8,17 +8,27 @@ import {
   KeyRound,
   Lock,
   Mail,
+  RefreshCw,
   ShieldAlert,
   UserCheck,
 } from 'lucide-react';
+import type { BotProtectionPublicConfig, TurnstileAction } from '@/shared/authContracts';
 import { BRAND_CONFIG } from '@/shared/brand';
 import { APP_VERSION_LABEL } from '@/shared/version';
 import { DEMO_AUTH_DISCLAIMER, useSession } from '@/src/app/SessionContext';
 import { Button } from '@/src/components/ui/Button';
 import { useClinicData } from '@/src/hooks/useClinicData';
-import { isBackendPersistenceMode } from '@/src/lib/persistenceMode';
+import { isBackendPersistenceMode, isProductionPersistenceMode } from '@/src/lib/persistenceMode';
+import { TurnstileWidget, type TurnstileWidgetState } from '@/src/modules/auth/TurnstileWidget';
+import { backendAuthClient } from '@/src/services/backendAuthClient';
 
 type AuthView = 'login' | 'reset_request' | 'reset_confirm';
+
+function mapViewToTurnstileAction(view: AuthView): TurnstileAction {
+  if (view === 'reset_request') return 'password_reset_request';
+  if (view === 'reset_confirm') return 'password_reset_confirm';
+  return 'login';
+}
 
 export function DemoLoginPage() {
   const { snapshot, loading } = useClinicData();
@@ -30,6 +40,7 @@ export function DemoLoginPage() {
   } = useSession();
   const navigate = useNavigate();
   const backendMode = isBackendPersistenceMode();
+  const productionMode = isProductionPersistenceMode();
 
   const [view, setView] = useState<AuthView>('login');
   const [email, setEmail] = useState('');
@@ -46,19 +57,100 @@ export function DemoLoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  // Estado da proteção anti-bot Cloudflare Turnstile (carregado apenas no modo backend/produção)
+  const [botProtection, setBotProtection] = useState<BotProtectionPublicConfig | null>(null);
+  const [botConfigLoading, setBotConfigLoading] = useState<boolean>(backendMode);
+  const [botConfigError, setBotConfigError] = useState<string | null>(null);
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  const [turnstileState, setTurnstileState] = useState<TurnstileWidgetState>('loading');
+  const [turnstileResetNonce, setTurnstileResetNonce] = useState<number>(0);
+
+  const loadBotProtectionConfig = useCallback(async () => {
+    if (!backendMode) {
+      setBotProtection(null);
+      setBotConfigLoading(false);
+      setBotConfigError(null);
+      return;
+    }
+    setBotConfigLoading(true);
+    setBotConfigError(null);
+    const res = await backendAuthClient.getBotProtectionConfig();
+    if (res.ok && res.data) {
+      if (productionMode && (!res.data.enabled || !res.data.siteKey)) {
+        setBotProtection(null);
+        setBotConfigError(
+          'A proteção anti-bot obrigatória não está configurada no servidor de produção. O acesso foi bloqueado por segurança.'
+        );
+      } else {
+        setBotProtection(res.data);
+      }
+    } else {
+      setBotProtection(null);
+      if (productionMode) {
+        setBotConfigError(
+          'Não foi possível carregar a configuração de verificação de segurança anti-bot. Tente recarregar antes de prosseguir.'
+        );
+      }
+    }
+    setBotConfigLoading(false);
+  }, [backendMode, productionMode]);
+
+  useEffect(() => {
+    void loadBotProtectionConfig();
+  }, [loadBotProtectionConfig]);
+
+  const turnstileRequired = Boolean(backendMode && botProtection?.enabled && botProtection.siteKey);
+  const productionBlockedByBotConfig = Boolean(
+    productionMode && (botConfigLoading || botConfigError || !turnstileRequired)
+  );
+  const submitBlockedByTurnstile =
+    productionBlockedByBotConfig || (turnstileRequired && !turnstileToken);
+
+  const resetTurnstileChallenge = useCallback(() => {
+    setTurnstileToken(null);
+    setTurnstileResetNonce((prev) => prev + 1);
+  }, []);
+
+  const switchView = useCallback(
+    (nextView: AuthView) => {
+      setError(null);
+      setView(nextView);
+      resetTurnstileChallenge();
+    },
+    [resetTurnstileChallenge]
+  );
+
   const professionals = snapshot?.professionals ?? [];
   const effectiveProfId = selectedProfId || professionals[0]?.id || '';
 
   const handleCredentialLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (productionBlockedByBotConfig) {
+      setError(
+        botConfigError ??
+          'A verificação de segurança anti-bot é obrigatória em produção e ainda não foi inicializada.'
+      );
+      return;
+    }
+    if (turnstileRequired && !turnstileToken) {
+      setError('Conclua a verificação de segurança anti-bot antes de entrar.');
+      return;
+    }
     setSubmitting(true);
-    const res = await loginWithCredentials(email, password);
+    const res = await loginWithCredentials(
+      email,
+      password,
+      turnstileRequired ? (turnstileToken ?? undefined) : undefined
+    );
     setSubmitting(false);
     if (res.ok) {
       navigate('/', { replace: true });
     } else {
       setError(res.error ?? 'E-mail ou senha inválidos.');
+      if (turnstileRequired) {
+        resetTurnstileChallenge();
+      }
     }
   };
 
@@ -83,11 +175,28 @@ export function DemoLoginPage() {
       setError('Informe o endereço de e-mail para solicitar a recuperação.');
       return;
     }
+    if (productionBlockedByBotConfig) {
+      setError(
+        botConfigError ??
+          'A verificação de segurança anti-bot é obrigatória em produção e ainda não foi inicializada.'
+      );
+      return;
+    }
+    if (turnstileRequired && !turnstileToken) {
+      setError('Conclua a verificação de segurança anti-bot antes de solicitar a recuperação.');
+      return;
+    }
     setSubmitting(true);
-    const res = await requestPasswordReset(resetEmail.trim());
+    const res = await requestPasswordReset(
+      resetEmail.trim(),
+      turnstileRequired ? (turnstileToken ?? undefined) : undefined
+    );
     setSubmitting(false);
     if (!res.ok) {
       setError(res.error ?? 'Não foi possível processar a solicitação.');
+      if (turnstileRequired) {
+        resetTurnstileChallenge();
+      }
       return;
     }
     setResetInfo(
@@ -98,17 +207,35 @@ export function DemoLoginPage() {
       setDemoTokenHint(res.demoTokenPreview);
       setResetToken(res.demoTokenPreview);
     }
-    setView('reset_confirm');
+    switchView('reset_confirm');
   };
 
   const handleConfirmReset = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (productionBlockedByBotConfig) {
+      setError(
+        botConfigError ??
+          'A verificação de segurança anti-bot é obrigatória em produção e ainda não foi inicializada.'
+      );
+      return;
+    }
+    if (turnstileRequired && !turnstileToken) {
+      setError('Conclua a verificação de segurança anti-bot antes de redefinir a senha.');
+      return;
+    }
     setSubmitting(true);
-    const res = await confirmPasswordReset(resetToken, newPassword);
+    const res = await confirmPasswordReset(
+      resetToken,
+      newPassword,
+      turnstileRequired ? (turnstileToken ?? undefined) : undefined
+    );
     setSubmitting(false);
     if (!res.ok) {
       setError(res.error ?? 'Não foi possível redefinir a senha.');
+      if (turnstileRequired) {
+        resetTurnstileChallenge();
+      }
       return;
     }
     setResetInfo(
@@ -121,7 +248,57 @@ export function DemoLoginPage() {
     setResetToken('');
     setNewPassword('');
     setDemoTokenHint(null);
-    setView('login');
+    switchView('login');
+  };
+
+  const renderTurnstileBlock = () => {
+    if (!backendMode) return null;
+
+    if (botConfigLoading) {
+      return (
+        <div
+          role="status"
+          className="rounded-lg border border-slate-200 bg-[#F4F7FA]/70 p-3 text-xs text-[#64748B]"
+        >
+          Inicializando proteção anti-bot da autenticação...
+        </div>
+      );
+    }
+
+    if (botConfigError) {
+      return (
+        <div
+          role="alert"
+          className="rounded-lg border border-red-200 bg-red-50 p-3 space-y-2 text-xs text-red-800"
+        >
+          <p>{botConfigError}</p>
+          <button
+            type="button"
+            onClick={() => void loadBotProtectionConfig()}
+            className="inline-flex items-center gap-1.5 font-semibold text-red-900 hover:underline cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            Recarregar verificação de segurança
+          </button>
+        </div>
+      );
+    }
+
+    if (!turnstileRequired || !botProtection?.siteKey) {
+      return null;
+    }
+
+    return (
+      <TurnstileWidget
+        siteKey={botProtection.siteKey}
+        action={mapViewToTurnstileAction(view)}
+        resetNonce={turnstileResetNonce}
+        privacyPolicyUrl={botProtection.privacyPolicyUrl}
+        usingOfficialTestKeys={botProtection.usingOfficialTestKeys}
+        onTokenChange={setTurnstileToken}
+        onStateChange={setTurnstileState}
+      />
+    );
   };
 
   return (
@@ -152,9 +329,11 @@ export function DemoLoginPage() {
                 {BRAND_CONFIG.descriptor} · {BRAND_CONFIG.tagline}
               </p>
               <p className="text-[11px] text-[#64748B] mt-0.5">
-                {backendMode
-                  ? 'Acesso autenticado à plataforma (modo backend)'
-                  : 'Ambiente demonstrativo com dados sintéticos'}
+                {productionMode
+                  ? 'Acesso autenticado protegido por verificação anti-bot'
+                  : backendMode
+                    ? 'Acesso autenticado à plataforma (modo backend)'
+                    : 'Ambiente demonstrativo com dados sintéticos'}
               </p>
             </div>
           </div>
@@ -225,10 +404,9 @@ export function DemoLoginPage() {
                     <button
                       type="button"
                       onClick={() => {
-                        setError(null);
                         setResetInfo(null);
                         setResetEmail(email);
-                        setView('reset_request');
+                        switchView('reset_request');
                       }}
                       className="text-xs font-medium text-[#24677D] hover:underline cursor-pointer"
                     >
@@ -257,18 +435,24 @@ export function DemoLoginPage() {
                   </div>
                 </div>
 
+                {renderTurnstileBlock()}
+
                 <Button
                   type="submit"
                   variant="primary"
                   className="w-full h-10"
-                  disabled={submitting}
+                  disabled={submitting || submitBlockedByTurnstile}
                   icon={<ArrowRight className="w-4 h-4" />}
                 >
-                  {submitting ? 'Validando acesso...' : 'Entrar'}
+                  {submitting
+                    ? 'Validando acesso...'
+                    : turnstileRequired && turnstileState === 'loading'
+                      ? 'Carregando verificação...'
+                      : 'Entrar'}
                 </Button>
               </form>
 
-              {/* Quick Demo Access — ONLY shown in demo_local mode */}
+              {/* Quick Demo Access — ONLY shown in demo_local mode (never in backend_dev/production) */}
               {!backendMode && (
                 <div className="mt-6 pt-5 border-t border-slate-200">
                   <div className="flex items-center justify-between mb-2">
@@ -279,7 +463,7 @@ export function DemoLoginPage() {
                   </div>
                   <p className="text-[11px] text-[#64748B] mb-3">
                     Selecione um profissional sintético para explorar o protótipo sem necessidade de
-                    banco PostgreSQL. Não representa autenticação de produção.
+                    banco PostgreSQL ou verificação externa. Não representa autenticação de produção.
                   </p>
                   {loading ? (
                     <div className="space-y-2">
@@ -371,19 +555,24 @@ export function DemoLoginPage() {
                   className="w-full h-10 px-3 text-sm rounded-lg border border-slate-200 text-[#172B3A] focus:outline-none focus:ring-2 focus:ring-[#24677D]/30 focus:border-[#24677D]"
                 />
               </div>
+
+              {renderTurnstileBlock()}
+
               <div className="flex items-center gap-2">
                 <Button
                   type="button"
                   variant="secondary"
-                  onClick={() => {
-                    setError(null);
-                    setView('login');
-                  }}
+                  onClick={() => switchView('login')}
                   icon={<ArrowLeft className="w-4 h-4" />}
                 >
                   Voltar
                 </Button>
-                <Button type="submit" variant="primary" className="flex-1" disabled={submitting}>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  className="flex-1"
+                  disabled={submitting || submitBlockedByTurnstile}
+                >
                   {submitting ? 'Processando...' : 'Solicitar redefinição'}
                 </Button>
               </div>
@@ -444,19 +633,24 @@ export function DemoLoginPage() {
                   className="w-full h-10 px-3 text-sm rounded-lg border border-slate-200 text-[#172B3A] focus:outline-none focus:ring-2 focus:ring-[#24677D]/30 focus:border-[#24677D]"
                 />
               </div>
+
+              {renderTurnstileBlock()}
+
               <div className="flex items-center gap-2">
                 <Button
                   type="button"
                   variant="secondary"
-                  onClick={() => {
-                    setError(null);
-                    setView('login');
-                  }}
+                  onClick={() => switchView('login')}
                   icon={<ArrowLeft className="w-4 h-4" />}
                 >
                   Voltar ao login
                 </Button>
-                <Button type="submit" variant="primary" className="flex-1" disabled={submitting}>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  className="flex-1"
+                  disabled={submitting || submitBlockedByTurnstile}
+                >
                   {submitting ? 'Redefinindo...' : 'Confirmar nova senha'}
                 </Button>
               </div>

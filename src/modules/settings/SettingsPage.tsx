@@ -34,6 +34,7 @@ import {
 import { ClinicalTemplatesSection } from './ClinicalTemplatesSection';
 import { ProcedureCatalogSection } from './ProcedureCatalogSection';
 import { ProfessionalAvailabilitySection } from './ProfessionalAvailabilitySection';
+import { UserPermissionsManagementSection } from './UserPermissionsManagementSection';
 import { UserPreferencesSection } from './UserPreferencesSection';
 
 export function SettingsPage() {
@@ -643,6 +644,9 @@ export function SettingsPage() {
 
       {/* Preferências Individuais por Usuário (Pacote 017) */}
       <UserPreferencesSection snapshot={snapshot} onRefresh={refresh} />
+
+      {/* Gestão de Usuários e Permissões por Clínica */}
+      <UserPermissionsManagementSection snapshot={snapshot} onRefresh={refresh} />
 
       {/* Section 3: Restore Demo Data */}
       <section className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">

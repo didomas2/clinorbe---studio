@@ -27,9 +27,10 @@ import { Modal } from '@/src/components/ui/Modal';
 import { AppointmentStatusIndicator } from '@/src/components/ui/StatusText';
 import { resolveAppointmentLocationName } from '@/src/domain/agendaPreferencesRules';
 import {
+  TELECONSULTATION_HTTPS_TRUST_NOTICE,
   TELECONSULTATION_LINK_OPEN_NOTICE,
   buildTeleconsultationCopyText,
-  isSafeExternalHttpsHref,
+  inspectSafeTeleconsultationUrl,
   isTeleconsultationAppointment,
 } from '@/src/domain/teleconsultationRules';
 import {
@@ -63,7 +64,12 @@ export function AppointmentDetailModal({
   onEdit,
 }: AppointmentDetailModalProps) {
   const { snapshot, refresh } = useClinicData();
-  const { activeProfessional, session, effectivePermissions } = useSession();
+  const { activeProfessional, session, effectivePermissions, hasPermission } = useSession();
+  const canCancelAgenda = hasPermission('agenda.cancel');
+  const canRescheduleAgenda = hasPermission('agenda.reschedule');
+  const canCreateSurgicalCase = hasPermission('clinical_records.create');
+  const canCreateReceivable =
+    hasPermission('finance.manage_budgets') || hasPermission('finance.register_receipt');
   const { showToast } = useToast();
   const navigate = useNavigate();
 
@@ -163,21 +169,33 @@ export function AppointmentDetailModal({
 
   const handleConfirmCancel = async () => {
     setUpdating(true);
-    const res = await clinicService.updateAppointment(appointment.id, {
-      patientId: appointment.patientId,
-      professionalId: appointment.professionalId,
-      date: appointment.date,
-      startTime: appointment.startTime,
-      endTime: appointment.endTime,
-      type: appointment.type,
-      status: 'cancelado',
-      notes: appointment.notes,
-      procedureId: appointment.procedureId,
-      treatmentPlanId: appointment.treatmentPlanId,
-      treatmentStageId: appointment.treatmentStageId,
-      modality: appointment.modality,
-      teleconsultation: appointment.teleconsultation,
-    });
+    const res = await clinicService.updateAppointment(
+      appointment.id,
+      {
+        patientId: appointment.patientId,
+        professionalId: appointment.professionalId,
+        date: appointment.date,
+        startTime: appointment.startTime,
+        endTime: appointment.endTime,
+        type: appointment.type,
+        status: 'cancelado',
+        notes: appointment.notes,
+        procedureId: appointment.procedureId,
+        treatmentPlanId: appointment.treatmentPlanId,
+        treatmentStageId: appointment.treatmentStageId,
+        serviceLocationId: appointment.serviceLocationId,
+        roomId: appointment.roomId,
+        reservedResourceIds: appointment.reservedResourceIds,
+        teamId: appointment.teamId,
+        billingType: appointment.billingType,
+        patientInsuranceId: appointment.patientInsuranceId,
+        authorizationRequestId: appointment.authorizationRequestId,
+        waitlistEntryId: appointment.waitlistEntryId,
+        modality: appointment.modality,
+        teleconsultation: appointment.teleconsultation,
+      },
+      appointment.rowVersion
+    );
     setUpdating(false);
     setConfirmCancelOpen(false);
 
@@ -351,7 +369,7 @@ export function AppointmentDetailModal({
 
           {isTeleconsultationAppointment(appointment) && (() => {
             const tele = appointment.teleconsultation;
-            const safeUrl = isSafeExternalHttpsHref(tele?.meetingUrl);
+            const inspectedUrl = inspectSafeTeleconsultationUrl(tele?.meetingUrl);
             const handleCopyDetails = async () => {
               const text = buildTeleconsultationCopyText({
                 appointment,
@@ -417,24 +435,44 @@ export function AppointmentDetailModal({
                   </Button>
                 </div>
 
-                {safeUrl ? (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-violet-200 bg-white px-2.5 py-2">
-                    <span className="font-mono text-[11px] text-[#142D40] break-all">
-                      {safeUrl}
-                    </span>
-                    <a
-                      href={safeUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-violet-700 text-white font-medium hover:bg-violet-800 shrink-0"
-                    >
-                      <span>Abrir link externo</span>
-                      <ExternalLink className="w-3 h-3" />
-                    </a>
+                {inspectedUrl ? (
+                  <div className="space-y-2">
+                    <div className="rounded-md border border-violet-200 bg-white px-2.5 py-2 space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="text-[11px] text-[#172B3A]">
+                          <span className="font-semibold text-[#64748B]">
+                            Domínio real de destino:
+                          </span>{' '}
+                          <span
+                            data-testid="teleconsultation-destination-host"
+                            className="font-mono font-semibold text-violet-950 bg-violet-100/70 px-1.5 py-0.5 rounded"
+                          >
+                            {inspectedUrl.hostname}
+                          </span>
+                        </div>
+                        <a
+                          href={inspectedUrl.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-violet-700 text-white font-medium hover:bg-violet-800 shrink-0"
+                        >
+                          <span>Abrir link externo</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      </div>
+                      <p className="font-mono text-[11px] text-[#142D40] break-all">
+                        {inspectedUrl.url}
+                      </p>
+                    </div>
+                    <p className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded px-2.5 py-1.5 leading-relaxed">
+                      {TELECONSULTATION_HTTPS_TRUST_NOTICE}
+                    </p>
                   </div>
                 ) : (
                   <p className="text-red-700 bg-red-50 border border-red-200 rounded px-2.5 py-1.5">
-                    Link de teleconsulta ausente ou inválido (somente URLs HTTPS são permitidas).
+                    Link de teleconsulta ausente ou rejeitado pelas regras de segurança (somente URLs
+                    HTTPS externas válidas, sem credenciais, IPs literais ou hosts locais, são
+                    permitidas).
                   </p>
                 )}
 
@@ -703,20 +741,26 @@ export function AppointmentDetailModal({
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-4 border-t border-slate-200">
             {appointment.status !== 'cancelado' ? (
-              <Button
-                variant="danger"
-                size="sm"
-                onClick={() => setConfirmCancelOpen(true)}
-                icon={<XCircle className="w-3.5 h-3.5" />}
-              >
-                Cancelar agendamento
-              </Button>
+              canCancelAgenda ? (
+                <Button
+                  variant="danger"
+                  size="sm"
+                  onClick={() => setConfirmCancelOpen(true)}
+                  icon={<XCircle className="w-3.5 h-3.5" />}
+                >
+                  Cancelar agendamento
+                </Button>
+              ) : (
+                <span className="text-xs text-[#64748B]">
+                  Visualização somente leitura da agenda.
+                </span>
+              )
             ) : (
               <span className="text-xs text-[#64748B]">Este agendamento já está cancelado.</span>
             )}
 
             <div className="flex flex-wrap items-center gap-2 ml-auto">
-              {appointment.status !== 'cancelado' && !linkedSurgicalCase && (
+              {appointment.status !== 'cancelado' && !linkedSurgicalCase && canCreateSurgicalCase && (
                 <Button
                   variant="secondary"
                   size="sm"
@@ -726,7 +770,7 @@ export function AppointmentDetailModal({
                   Criar caso cirúrgico
                 </Button>
               )}
-              {appointment.status !== 'cancelado' && (
+              {appointment.status !== 'cancelado' && canCreateReceivable && (
                 <Button
                   variant="secondary"
                   size="sm"
@@ -739,17 +783,19 @@ export function AppointmentDetailModal({
               <Button variant="secondary" size="sm" onClick={onClose}>
                 Fechar
               </Button>
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() => {
-                  onClose();
-                  onEdit(appointment);
-                }}
-                icon={<Pencil className="w-3.5 h-3.5" />}
-              >
-                Editar
-              </Button>
+              {canRescheduleAgenda && (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => {
+                    onClose();
+                    onEdit(appointment);
+                  }}
+                  icon={<Pencil className="w-3.5 h-3.5" />}
+                >
+                  Editar
+                </Button>
+              )}
             </div>
           </div>
         </div>

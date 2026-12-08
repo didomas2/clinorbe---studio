@@ -1,6 +1,11 @@
 import crypto from 'node:crypto';
 import type { ApiPaginatedData, ApiPaginationParams } from '../../../../shared/apiContracts';
 import { hasTimeOverlap } from '../../../../src/domain/appointmentRules';
+import {
+  HISTORICAL_OR_TERMINAL_APPOINTMENT_STATUSES,
+  hasTeleconsultationMetadata,
+  validateTeleconsultationInput,
+} from '../../../../src/domain/teleconsultationRules';
 import { AppError } from '../../middleware/errorHandler';
 import type {
   AppointmentEntity,
@@ -593,6 +598,26 @@ export class InMemoryRelationalBackend implements RelationalBackendAdapter {
         });
       }
 
+      const targetStatus = dto.status ?? 'agendado';
+      const targetModality =
+        dto.modality ?? (dto.type === 'teleconsulta' ? 'teleconsulta' : 'presencial');
+      const teleEval = validateTeleconsultationInput({
+        modality: targetModality,
+        appointmentType: dto.type,
+        appointmentStatus: targetStatus,
+        teleconsultation: dto.teleconsultation,
+        isHistoricalLegacy: false,
+      });
+      if (Object.keys(teleEval.errors).length > 0) {
+        const firstMessage = Object.values(teleEval.errors)[0];
+        throw new AppError({
+          statusCode: 422,
+          code: 'VALIDATION_ERROR',
+          message: firstMessage,
+          fieldErrors: teleEval.errors,
+        });
+      }
+
       const now = new Date().toISOString();
       const created: AppointmentEntity = {
         id: crypto.randomUUID(),
@@ -605,10 +630,12 @@ export class InMemoryRelationalBackend implements RelationalBackendAdapter {
         startTime: dto.startTime,
         endTime: dto.endTime,
         type: dto.type,
-        status: dto.status ?? 'agendado',
+        status: targetStatus,
         notes: dto.notes ?? '',
-        modality: dto.modality ?? (dto.type === 'teleconsulta' ? 'teleconsulta' : 'presencial'),
-        teleconsultation: dto.teleconsultation ? deepClone(dto.teleconsultation) : undefined,
+        modality: teleEval.normalizedModality,
+        teleconsultation: teleEval.normalizedDetails
+          ? deepClone(teleEval.normalizedDetails)
+          : undefined,
         isOverbooking: Boolean(conflicting && dto.allowOverbooking),
         overbookingReason: conflicting && dto.allowOverbooking ? dto.overbookingReason : undefined,
         rowVersion: 1,
@@ -676,26 +703,55 @@ export class InMemoryRelationalBackend implements RelationalBackendAdapter {
         }
       }
 
-      const nextModality = dto.modality ?? existing.modality ?? 'presencial';
-      const nextTeleconsultation =
-        nextModality === 'presencial'
+      const nextType = dto.type ?? existing.type;
+      const existingModality =
+        existing.modality ?? (existing.type === 'teleconsulta' ? 'teleconsulta' : 'presencial');
+      const nextModality =
+        dto.modality ?? (dto.type === 'teleconsulta' ? 'teleconsulta' : existingModality);
+      const candidateTeleconsultation =
+        dto.teleconsultation === null
           ? undefined
-          : dto.teleconsultation === null
-            ? undefined
-            : dto.teleconsultation !== undefined
-              ? deepClone(dto.teleconsultation)
-              : existing.teleconsultation;
+          : dto.teleconsultation !== undefined
+            ? deepClone(dto.teleconsultation)
+            : nextModality === 'presencial'
+              ? undefined
+              : existing.teleconsultation
+                ? deepClone(existing.teleconsultation)
+                : undefined;
+
+      const isHistoricalLegacy =
+        HISTORICAL_OR_TERMINAL_APPOINTMENT_STATUSES.has(existing.status) &&
+        !hasTeleconsultationMetadata(existing.teleconsultation);
+
+      const teleEval = validateTeleconsultationInput({
+        modality: nextModality,
+        appointmentType: nextType,
+        appointmentStatus: nextStatus,
+        teleconsultation: candidateTeleconsultation,
+        isHistoricalLegacy,
+      });
+      if (Object.keys(teleEval.errors).length > 0) {
+        const firstMessage = Object.values(teleEval.errors)[0];
+        throw new AppError({
+          statusCode: 422,
+          code: 'VALIDATION_ERROR',
+          message: firstMessage,
+          fieldErrors: teleEval.errors,
+        });
+      }
 
       const updated: AppointmentEntity = {
         ...existing,
         date: nextDate,
         startTime: nextStart,
         endTime: nextEnd,
-        type: dto.type ?? existing.type,
+        type: nextType,
         status: nextStatus,
         notes: dto.notes ?? existing.notes,
-        modality: nextModality,
-        teleconsultation: nextTeleconsultation,
+        modality: teleEval.normalizedModality,
+        teleconsultation: teleEval.normalizedDetails
+          ? deepClone(teleEval.normalizedDetails)
+          : undefined,
         rowVersion: existing.rowVersion + 1,
         updatedAt: new Date().toISOString(),
       };

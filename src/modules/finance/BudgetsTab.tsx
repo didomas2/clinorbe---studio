@@ -11,6 +11,7 @@ import {
   Printer,
   Search,
 } from 'lucide-react';
+import { useSession } from '@/src/app/SessionContext';
 import { useToast } from '@/src/app/ToastContext';
 import { Button } from '@/src/components/ui/Button';
 import { EmptyState } from '@/src/components/ui/EmptyState';
@@ -42,6 +43,8 @@ const BUDGET_STATUS_BADGE: Record<BudgetStatus, string> = {
 
 export function BudgetsTab() {
   const { snapshot, refresh } = useClinicData();
+  const { effectivePermissions, hasPermission } = useSession();
+  const canManageBudgets = hasPermission('finance.manage_budgets');
   const { showToast } = useToast();
 
   const [search, setSearch] = useState('');
@@ -127,7 +130,18 @@ export function BudgetsTab() {
   }, [budgets, statusFilter, search, patientMap, profMap]);
 
   const handleStatusChange = async (budget: Budget, nextStatus: BudgetStatus) => {
-    const res = await clinicService.updateBudgetStatus(budget.id, nextStatus);
+    if (
+      nextStatus === 'aceito' &&
+      budget.status !== 'cancelado' &&
+      budget.status !== 'recusado' &&
+      budget.status !== 'expirado'
+    ) {
+      openAcceptModal(budget);
+      return;
+    }
+    const res = await clinicService.updateBudgetStatus(budget.id, nextStatus, {
+      effectivePermissions,
+    });
     if (!res.ok) {
       showToast({ variant: 'error', title: res.error ?? 'Erro ao atualizar situação.' });
       return;
@@ -140,9 +154,13 @@ export function BudgetsTab() {
   };
 
   const handleCreateRevision = async (budget: Budget) => {
-    const res = await clinicService.createBudgetRevision(budget.id, {
-      negotiationSummary: `Nova revisão criada a partir de ${budget.code}.`,
-    });
+    const res = await clinicService.createBudgetRevision(
+      budget.id,
+      {
+        negotiationSummary: `Nova revisão criada a partir de ${budget.code}.`,
+      },
+      { effectivePermissions }
+    );
     if (!res.ok || !res.data) {
       showToast({
         variant: 'error',
@@ -181,14 +199,18 @@ export function BudgetsTab() {
     if (!acceptingBudget) return;
     setAcceptBusy(true);
     try {
-      const res = await clinicService.acceptBudget(acceptingBudget.id, {
-        acceptedItemIds: acceptSelectedItemIds,
-        legalGuardianName: acceptLegalName || undefined,
-        legalGuardianContact: acceptLegalContact || undefined,
-        financialResponsibleName: acceptFinancialName || undefined,
-        financialResponsibleContact: acceptFinancialContact || undefined,
-        financialResponsibleRelation: acceptFinancialRelation || undefined,
-      });
+      const res = await clinicService.acceptBudget(
+        acceptingBudget.id,
+        {
+          acceptedItemIds: acceptSelectedItemIds,
+          legalGuardianName: acceptLegalName || undefined,
+          legalGuardianContact: acceptLegalContact || undefined,
+          financialResponsibleName: acceptFinancialName || undefined,
+          financialResponsibleContact: acceptFinancialContact || undefined,
+          financialResponsibleRelation: acceptFinancialRelation || undefined,
+        },
+        { effectivePermissions }
+      );
       if (!res.ok || !res.data) {
         showToast({
           variant: 'error',
@@ -292,17 +314,19 @@ export function BudgetsTab() {
           </div>
         </div>
 
-        <Button
-          variant="primary"
-          size="sm"
-          onClick={() => {
-            setEditingBudget(null);
-            setFormOpen(true);
-          }}
-          icon={<Plus className="w-4 h-4" />}
-        >
-          Novo orçamento
-        </Button>
+        {canManageBudgets && (
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={() => {
+              setEditingBudget(null);
+              setFormOpen(true);
+            }}
+            icon={<Plus className="w-4 h-4" />}
+          >
+            Novo orçamento
+          </Button>
+        )}
       </div>
 
       {/* Explicit Governance Disclaimer */}
@@ -318,16 +342,18 @@ export function BudgetsTab() {
           title="Nenhum orçamento encontrado"
           description="Ajuste os filtros ou cadastre um novo orçamento comercial demonstrativo."
           action={
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={() => {
-                setEditingBudget(null);
-                setFormOpen(true);
-              }}
-            >
-              Novo orçamento
-            </Button>
+            canManageBudgets ? (
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => {
+                  setEditingBudget(null);
+                  setFormOpen(true);
+                }}
+              >
+                Novo orçamento
+              </Button>
+            ) : undefined
           }
         />
       ) : (
@@ -354,6 +380,7 @@ export function BudgetsTab() {
                     ? receivableMap.get(b.convertedReceivableTitleId)
                     : undefined;
                   const canAccept =
+                    canManageBudgets &&
                     !isSuperseded &&
                     !b.convertedReceivableTitleId &&
                     b.status !== 'aceito' &&
@@ -361,11 +388,10 @@ export function BudgetsTab() {
                     b.status !== 'recusado' &&
                     b.status !== 'expirado';
                   const canConvert =
+                    canManageBudgets &&
                     !isSuperseded &&
                     !b.convertedReceivableTitleId &&
-                    b.status !== 'cancelado' &&
-                    b.status !== 'recusado' &&
-                    b.status !== 'expirado';
+                    b.status === 'aceito';
 
                   return (
                     <tr
@@ -459,7 +485,7 @@ export function BudgetsTab() {
                         >
                           {BUDGET_STATUS_LABELS[b.status] ?? b.status}
                         </span>
-                        {!b.convertedReceivableTitleId && !isSuperseded && (
+                        {canManageBudgets && !b.convertedReceivableTitleId && !isSuperseded && (
                           <div className="mt-1.5">
                             <select
                               aria-label={`Alterar situação do orçamento ${b.code}`}
@@ -489,7 +515,7 @@ export function BudgetsTab() {
                           >
                             Imprimir
                           </Button>
-                          {editable && (
+                          {canManageBudgets && editable && (
                             <>
                               <Button
                                 variant="secondary"

@@ -20,6 +20,11 @@ import { createHealthRouter } from './routes/healthRoutes';
 import { createV1DataRouter } from './routes/v1Routes';
 import { createSecurityHeadersMiddleware } from './security/csrfAndCookies';
 import {
+  CloudflareTurnstileService,
+  type TurnstileFetchFn,
+  type TurnstileVerifier,
+} from './security/turnstileService';
+import {
   AuthService,
   type AuthSessionPolicyConfig,
   type EmailDeliveryAdapter,
@@ -34,6 +39,8 @@ export interface CreateAppOptions {
   authService?: AuthService;
   authPolicy?: Partial<AuthSessionPolicyConfig>;
   emailAdapter?: EmailDeliveryAdapter;
+  turnstileVerifier?: TurnstileVerifier;
+  turnstileFetch?: TurnstileFetchFn;
   nowProvider?: () => Date;
   testContextResolver?: ServerTenantContextResolver;
 }
@@ -56,28 +63,35 @@ export function createHealthTechApp(options: CreateAppOptions = {}): HealthTechB
   // Resolve AuthService apenas quando há store explícito (testes) ou banco configurado
   let authService: AuthService | undefined = options.authService;
   if (!authService) {
-    if (options.authStore) {
+    let resolvedAuthStore: AuthPersistenceStore | undefined = options.authStore;
+    if (!resolvedAuthStore && db.configured) {
+      resolvedAuthStore = new PostgresAuthStore(db);
+    } else if (
+      !resolvedAuthStore &&
+      config.nodeEnv === 'test' &&
+      backend.engine === 'in_memory_test_only'
+    ) {
+      resolvedAuthStore = new InMemoryAuthStore();
+    }
+
+    if (resolvedAuthStore) {
+      const turnstileVerifier: TurnstileVerifier =
+        options.turnstileVerifier ??
+        new CloudflareTurnstileService({
+          nodeEnv: config.nodeEnv,
+          config: config.turnstile,
+          replayStore: resolvedAuthStore,
+          logger,
+          fetchImpl: options.turnstileFetch,
+          nowProvider: options.nowProvider,
+        });
+
       authService = new AuthService({
-        store: options.authStore,
+        store: resolvedAuthStore,
         logger,
         policy: options.authPolicy,
         emailAdapter: options.emailAdapter,
-        nowProvider: options.nowProvider,
-      });
-    } else if (db.configured) {
-      authService = new AuthService({
-        store: new PostgresAuthStore(db),
-        logger,
-        policy: options.authPolicy,
-        emailAdapter: options.emailAdapter,
-        nowProvider: options.nowProvider,
-      });
-    } else if (config.nodeEnv === 'test' && backend.engine === 'in_memory_test_only') {
-      authService = new AuthService({
-        store: new InMemoryAuthStore(),
-        logger,
-        policy: options.authPolicy,
-        emailAdapter: options.emailAdapter,
+        turnstileVerifier,
         nowProvider: options.nowProvider,
       });
     }

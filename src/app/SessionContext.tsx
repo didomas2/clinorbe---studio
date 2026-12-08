@@ -56,7 +56,8 @@ interface SessionContextValue {
   startDemoSession: (professionalId?: EntityId) => Promise<{ ok: boolean; error?: string }>;
   loginWithCredentials: (
     email: string,
-    password: string
+    password: string,
+    turnstileToken?: string
   ) => Promise<{ ok: boolean; error?: string }>;
   switchDemoProfessional: (professionalId: EntityId) => Promise<{ ok: boolean; error?: string }>;
   switchOrganization: (organizationId: string) => Promise<{ ok: boolean; error?: string }>;
@@ -64,11 +65,13 @@ interface SessionContextValue {
   revokeSession: (sessionId: string) => Promise<{ ok: boolean; error?: string }>;
   revokeOtherSessions: () => Promise<{ ok: boolean; revokedCount?: number; error?: string }>;
   requestPasswordReset: (
-    email: string
+    email: string,
+    turnstileToken?: string
   ) => Promise<{ ok: boolean; result?: PasswordResetRequestResult; demoTokenPreview?: string; error?: string }>;
   confirmPasswordReset: (
     token: string,
-    newPassword: string
+    newPassword: string,
+    turnstileToken?: string
   ) => Promise<{ ok: boolean; revokedSessionsCount?: number; error?: string }>;
   changePassword: (
     currentPassword: string,
@@ -403,14 +406,18 @@ export function SessionProvider({
   );
 
   const loginWithCredentials = useCallback(
-    async (email: string, password: string): Promise<{ ok: boolean; error?: string }> => {
+    async (
+      email: string,
+      password: string,
+      turnstileToken?: string
+    ): Promise<{ ok: boolean; error?: string }> => {
       const cleanEmail = email.trim().toLowerCase();
       if (!cleanEmail || !password) {
         return { ok: false, error: 'Informe e-mail e senha para continuar.' };
       }
 
       if (backendMode) {
-        const res = await backendAuthClient.login(cleanEmail, password);
+        const res = await backendAuthClient.login(cleanEmail, password, turnstileToken);
         if (!res.ok || !res.data) {
           return {
             ok: false,
@@ -609,7 +616,8 @@ export function SessionProvider({
 
   const requestPasswordReset = useCallback(
     async (
-      email: string
+      email: string,
+      turnstileToken?: string
     ): Promise<{
       ok: boolean;
       result?: PasswordResetRequestResult;
@@ -617,7 +625,7 @@ export function SessionProvider({
       error?: string;
     }> => {
       if (backendMode) {
-        const res = await backendAuthClient.requestPasswordReset(email);
+        const res = await backendAuthClient.requestPasswordReset(email, turnstileToken);
         if (!res.ok || !res.data) {
           return { ok: false, error: res.error?.message ?? 'Falha ao solicitar recuperação.' };
         }
@@ -651,10 +659,11 @@ export function SessionProvider({
   const confirmPasswordReset = useCallback(
     async (
       token: string,
-      newPassword: string
+      newPassword: string,
+      turnstileToken?: string
     ): Promise<{ ok: boolean; revokedSessionsCount?: number; error?: string }> => {
       if (backendMode) {
-        const res = await backendAuthClient.confirmPasswordReset(token, newPassword);
+        const res = await backendAuthClient.confirmPasswordReset(token, newPassword, turnstileToken);
         if (!res.ok || !res.data) {
           return { ok: false, error: res.error?.message ?? 'Token inválido ou expirado.' };
         }

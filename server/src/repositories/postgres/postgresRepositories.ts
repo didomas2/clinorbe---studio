@@ -1,6 +1,11 @@
 import crypto from 'node:crypto';
 import type { PoolClient } from 'pg';
 import type { ApiPaginatedData, ApiPaginationParams } from '../../../../shared/apiContracts';
+import {
+  HISTORICAL_OR_TERMINAL_APPOINTMENT_STATUSES,
+  hasTeleconsultationMetadata,
+  validateTeleconsultationInput,
+} from '../../../../src/domain/teleconsultationRules';
 import type { DatabaseHandle } from '../../database/pool';
 import { AppError } from '../../middleware/errorHandler';
 import type {
@@ -793,8 +798,26 @@ export function createPostgresRelationalBackend(db: DatabaseHandle): RelationalB
           }
 
           const id = crypto.randomUUID();
-          const modality =
+          const targetStatus = dto.status ?? 'agendado';
+          const targetModality =
             dto.modality ?? (dto.type === 'teleconsulta' ? 'teleconsulta' : 'presencial');
+          const teleEval = validateTeleconsultationInput({
+            modality: targetModality,
+            appointmentType: dto.type,
+            appointmentStatus: targetStatus,
+            teleconsultation: dto.teleconsultation,
+            isHistoricalLegacy: false,
+          });
+          if (Object.keys(teleEval.errors).length > 0) {
+            const firstMessage = Object.values(teleEval.errors)[0];
+            throw new AppError({
+              statusCode: 422,
+              code: 'VALIDATION_ERROR',
+              message: firstMessage,
+              fieldErrors: teleEval.errors,
+            });
+          }
+
           const inserted = await client.query(
             `INSERT INTO appointments (
                id, organization_id, clinic_id, patient_id, professional_id, procedure_id,
@@ -818,12 +841,10 @@ export function createPostgresRelationalBackend(db: DatabaseHandle): RelationalB
               dto.startTime,
               dto.endTime,
               dto.type,
-              dto.status ?? 'agendado',
+              targetStatus,
               dto.notes ?? '',
-              modality,
-              modality === 'teleconsulta' && dto.teleconsultation
-                ? JSON.stringify(dto.teleconsultation)
-                : null,
+              teleEval.normalizedModality,
+              teleEval.normalizedDetails ? JSON.stringify(teleEval.normalizedDetails) : null,
               Boolean(hasConflict && dto.allowOverbooking),
               hasConflict && dto.allowOverbooking
                 ? JSON.stringify({ reason: dto.overbookingReason ?? 'encaixe_autorizado' })
@@ -896,24 +917,51 @@ export function createPostgresRelationalBackend(db: DatabaseHandle): RelationalB
           }
         }
 
-        const nextModality = dto.modality ?? existing.modality ?? 'presencial';
-        const nextTeleJson =
-          nextModality === 'presencial'
-            ? null
-            : dto.teleconsultation === null
-              ? null
-              : dto.teleconsultation !== undefined
-                ? JSON.stringify(dto.teleconsultation)
-                : existing.teleconsultation
-                  ? JSON.stringify(existing.teleconsultation)
-                  : null;
+        const nextType = dto.type ?? existing.type;
+        const existingModality =
+          existing.modality ?? (existing.type === 'teleconsulta' ? 'teleconsulta' : 'presencial');
+        const nextModality =
+          dto.modality ?? (dto.type === 'teleconsulta' ? 'teleconsulta' : existingModality);
+        const candidateTeleconsultation =
+          dto.teleconsultation === null
+            ? undefined
+            : dto.teleconsultation !== undefined
+              ? dto.teleconsultation
+              : nextModality === 'presencial'
+                ? undefined
+                : existing.teleconsultation;
+
+        const isHistoricalLegacy =
+          HISTORICAL_OR_TERMINAL_APPOINTMENT_STATUSES.has(existing.status) &&
+          !hasTeleconsultationMetadata(existing.teleconsultation);
+
+        const teleEval = validateTeleconsultationInput({
+          modality: nextModality,
+          appointmentType: nextType,
+          appointmentStatus: nextStatus,
+          teleconsultation: candidateTeleconsultation,
+          isHistoricalLegacy,
+        });
+        if (Object.keys(teleEval.errors).length > 0) {
+          const firstMessage = Object.values(teleEval.errors)[0];
+          throw new AppError({
+            statusCode: 422,
+            code: 'VALIDATION_ERROR',
+            message: firstMessage,
+            fieldErrors: teleEval.errors,
+          });
+        }
+
+        const nextTeleJson = teleEval.normalizedDetails
+          ? JSON.stringify(teleEval.normalizedDetails)
+          : null;
 
         const updatedRes = await client.query(
           `UPDATE appointments SET
              appointment_date = $3::date,
              start_time = $4::time,
              end_time = $5::time,
-             type = COALESCE($6, type),
+             type = $6,
              status = $7,
              notes = COALESCE($8, notes),
              modality = $9,
@@ -929,10 +977,10 @@ export function createPostgresRelationalBackend(db: DatabaseHandle): RelationalB
             nextDate,
             nextStart,
             nextEnd,
-            dto.type ?? null,
+            nextType,
             nextStatus,
             dto.notes ?? null,
-            nextModality,
+            teleEval.normalizedModality,
             nextTeleJson,
             scope.actorUserId ?? null,
             dto.expectedRowVersion,

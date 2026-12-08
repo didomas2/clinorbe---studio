@@ -20,7 +20,7 @@ import {
   computeInsuranceFinancialDistinction,
   type InsuranceFinancialDistinction,
 } from '@/src/domain/insurance/insuranceRules';
-import { isValidCivilDate, toCivilDateInTimezone } from '@/src/lib/date';
+import { addDaysToIsoDate, isValidCivilDate, toCivilDateInTimezone } from '@/src/lib/date';
 import type { ClinicDataSnapshot } from '@/src/repositories/contracts';
 import type {
   AnalyticsGlobalFilters,
@@ -423,8 +423,176 @@ export interface ExecutiveDashboardCardView {
   accentClass?: string;
 }
 
+export type DashboardPeriodPreset = '7' | '30' | '90' | 'custom';
+
+export type DashboardPeriodErrorCode =
+  | 'missing_both'
+  | 'missing_start'
+  | 'missing_end'
+  | 'invalid_start'
+  | 'invalid_end'
+  | 'reversed_range';
+
+export interface DashboardPeriodValidationResult {
+  valid: boolean;
+  periodStart?: string;
+  periodEnd?: string;
+  previousPeriodStart?: string;
+  previousPeriodEnd?: string;
+  durationDays?: number;
+  errorCode?: DashboardPeriodErrorCode;
+  errorMessage?: string;
+  fieldErrors?: {
+    start?: string;
+    end?: string;
+  };
+}
+
+/**
+ * Valida explicitamente o período selecionado no Dashboard Executivo (HT-BUG-CZ-003).
+ * Rejeita datas ausentes, datas inválidas no calendário civil e períodos invertidos,
+ * sem nunca substituir silenciosamente um período personalizado inválido pelos últimos 30 dias.
+ */
+export function validateDashboardPeriodRange(params: {
+  preset: DashboardPeriodPreset;
+  customStart?: string;
+  customEnd?: string;
+  todayIso: string;
+}): DashboardPeriodValidationResult {
+  const { preset, customStart, customEnd, todayIso } = params;
+
+  if (preset !== 'custom') {
+    if (!isValidCivilDate(todayIso)) {
+      return {
+        valid: false,
+        errorCode: 'invalid_end',
+        errorMessage: 'Data de referência do painel inválida. Recarregue a página ou ajuste o período.',
+      };
+    }
+    const days = preset === '7' ? 7 : preset === '90' ? 90 : 30;
+    const periodStart = addDaysToIsoDate(todayIso, -(days - 1));
+    const periodEnd = todayIso;
+    const prev = computePreviousComparisonPeriod(periodStart, periodEnd);
+    return {
+      valid: true,
+      periodStart,
+      periodEnd,
+      previousPeriodStart: prev.previousStart,
+      previousPeriodEnd: prev.previousEnd,
+      durationDays: prev.durationDays,
+    };
+  }
+
+  const start = typeof customStart === 'string' ? customStart.trim() : '';
+  const end = typeof customEnd === 'string' ? customEnd.trim() : '';
+
+  if (!start && !end) {
+    return {
+      valid: false,
+      errorCode: 'missing_both',
+      errorMessage: 'Informe a data inicial e a data final do período personalizado.',
+      fieldErrors: {
+        start: 'Informe a data inicial.',
+        end: 'Informe a data final.',
+      },
+    };
+  }
+
+  if (!start) {
+    const endValid = isValidCivilDate(end);
+    return {
+      valid: false,
+      errorCode: 'missing_start',
+      errorMessage: endValid
+        ? 'Informe a data inicial do período personalizado.'
+        : 'Informe uma data inicial válida e corrija a data final do período personalizado.',
+      fieldErrors: {
+        start: 'Informe a data inicial.',
+        ...(endValid ? {} : { end: 'Data final inválida no calendário.' }),
+      },
+    };
+  }
+
+  if (!end) {
+    const startValid = isValidCivilDate(start);
+    return {
+      valid: false,
+      errorCode: 'missing_end',
+      errorMessage: startValid
+        ? 'Informe a data final do período personalizado.'
+        : 'Corrija a data inicial e informe a data final do período personalizado.',
+      fieldErrors: {
+        ...(startValid ? {} : { start: 'Data inicial inválida no calendário.' }),
+        end: 'Informe a data final.',
+      },
+    };
+  }
+
+  const startValid = isValidCivilDate(start);
+  const endValid = isValidCivilDate(end);
+
+  if (!startValid && !endValid) {
+    return {
+      valid: false,
+      errorCode: 'invalid_start',
+      errorMessage:
+        'A data inicial e a data final informadas são inválidas. Utilize datas reais no formato AAAA-MM-DD.',
+      fieldErrors: {
+        start: 'Data inicial inválida no calendário.',
+        end: 'Data final inválida no calendário.',
+      },
+    };
+  }
+
+  if (!startValid) {
+    return {
+      valid: false,
+      errorCode: 'invalid_start',
+      errorMessage: 'A data inicial informada é inválida. Utilize uma data real no calendário.',
+      fieldErrors: {
+        start: 'Data inicial inválida no calendário.',
+      },
+    };
+  }
+
+  if (!endValid) {
+    return {
+      valid: false,
+      errorCode: 'invalid_end',
+      errorMessage: 'A data final informada é inválida. Utilize uma data real no calendário.',
+      fieldErrors: {
+        end: 'Data final inválida no calendário.',
+      },
+    };
+  }
+
+  if (start > end) {
+    return {
+      valid: false,
+      errorCode: 'reversed_range',
+      errorMessage:
+        'Período personalizado inválido: a data inicial não pode ser posterior à data final.',
+      fieldErrors: {
+        start: 'A data inicial deve ser anterior ou igual à data final.',
+        end: 'A data final deve ser posterior ou igual à data inicial.',
+      },
+    };
+  }
+
+  const prev = computePreviousComparisonPeriod(start, end);
+  return {
+    valid: true,
+    periodStart: start,
+    periodEnd: end,
+    previousPeriodStart: prev.previousStart,
+    previousPeriodEnd: prev.previousEnd,
+    durationDays: prev.durationDays,
+  };
+}
+
 export interface ExecutiveDashboardComputedModel {
   filters: AnalyticsGlobalFilters;
+  periodValidation: DashboardPeriodValidationResult;
   previousPeriodStart: string;
   previousPeriodEnd: string;
   sectionPermissions: DashboardSectionPermissions;
@@ -472,8 +640,14 @@ export function buildFilteredDrilldownRoute(
   filters: AnalyticsGlobalFilters
 ): string {
   const params = new URLSearchParams();
-  if (filters.periodStart) params.set('inicio', filters.periodStart);
-  if (filters.periodEnd) params.set('fim', filters.periodEnd);
+  const hasValidRange =
+    isValidCivilDate(filters.periodStart) &&
+    isValidCivilDate(filters.periodEnd) &&
+    filters.periodStart <= filters.periodEnd;
+  if (hasValidRange) {
+    params.set('inicio', filters.periodStart);
+    params.set('fim', filters.periodEnd);
+  }
   if (filters.professionalId && filters.professionalId !== 'all') {
     params.set('profissional', filters.professionalId);
   }
@@ -946,6 +1120,164 @@ export function computeExecutiveDashboardModel(params: {
 }): ExecutiveDashboardComputedModel {
   const { snapshot, filters, todayIso, effectivePermissions, isBackendMode = false } = params;
   const { periodStart, periodEnd } = filters;
+  const periodValidation = validateDashboardPeriodRange({
+    preset: 'custom',
+    customStart: periodStart,
+    customEnd: periodEnd,
+    todayIso,
+  });
+  const sectionPermissions = resolveDashboardSectionPermissions(effectivePermissions);
+
+  if (!periodValidation.valid) {
+    const emptyFilters: AnalyticsGlobalFilters = {
+      ...filters,
+      periodStart: '',
+      periodEnd: '',
+    };
+    const invalidMsg =
+      periodValidation.errorMessage ??
+      'Período selecionado inválido. Corrija as datas para calcular os indicadores.';
+    const emptySnapshot: ClinicDataSnapshot = {
+      ...snapshot,
+      appointments: [],
+      budgets: [],
+      receivableTitles: [],
+      receiptRecords: [],
+      payableTitles: [],
+      financialMovements: [],
+      treatmentPlans: [],
+      procedureExecutions: [],
+      commissionEntries: [],
+      professionalPayouts: [],
+      feeCalculationRecords: [],
+      insuranceGuides: [],
+      glosaRecords: [],
+      insuranceReconciliations: [],
+      crmLeads: [],
+      crmOpportunities: [],
+      surgicalCases: [],
+    };
+    const safeRange = { periodStart: todayIso, periodEnd: todayIso };
+    const exec = computeExecutiveKpiSnapshot(emptySnapshot, { ...emptyFilters, ...safeRange }, todayIso);
+    const fiveBuckets = computeFiveBucketFinancialReconciliation(
+      emptySnapshot,
+      todayIso,
+      todayIso,
+      todayIso
+    );
+    const emptyQuotations: QuotationAcceptanceSummary = {
+      totalEligibleCount: 0,
+      acceptedCount: 0,
+      fullAcceptedCount: 0,
+      partialAcceptedCount: 0,
+      pendingCount: 0,
+      rejectedCount: 0,
+      supersededExcludedCount: 0,
+      presentedValueCents: 0,
+      acceptedValueCents: 0,
+      acceptanceRatePercent: null,
+      dataBasis: 'indisponivel',
+    };
+    const emptyPartner: PartnerVsRemunerationSummary = {
+      ownRevenueCents: 0,
+      partnerClinicGrossRevenueCents: 0,
+      professionalCommissionsAccruedCents: 0,
+      professionalPayoutsPaidCents: 0,
+      hasPartnerRevenueData: false,
+      dataBasis: 'indisponivel',
+    };
+    const emptyInsurance = computeInsuranceFinancialDistinction({
+      guides: [],
+      glosas: [],
+      reconciliations: [],
+      procedureExecutions: [],
+      procedures: [],
+      receivableTitles: [],
+      receiptRecords: [],
+      feeCalculationRecords: [],
+      commissionEntries: [],
+      serviceLocations: [],
+      periodStart: todayIso,
+      periodEnd: todayIso,
+    });
+    const invalidCards = Object.fromEntries(
+      ALL_EXECUTIVE_DASHBOARD_CARD_IDS.map((cardId) => {
+        const policy = DASHBOARD_CARD_POLICIES[cardId];
+        return [
+          cardId,
+          {
+            cardId,
+            label: policy.label,
+            value: 'Período inválido',
+            detail: invalidMsg,
+            dataBasis: 'indisponivel' as KpiDataBasis,
+            variation: null,
+            formulaExplanation: policy.formulaExplanation,
+            availabilityNote: invalidMsg,
+            targetRoute: buildFilteredDrilldownRoute(policy.baseRoute, emptyFilters),
+            accentClass: 'text-rose-700 text-base',
+          },
+        ];
+      })
+    ) as Record<ExecutiveDashboardCardId, ExecutiveDashboardCardView>;
+
+    return {
+      filters,
+      periodValidation,
+      previousPeriodStart: '',
+      previousPeriodEnd: '',
+      sectionPermissions,
+      exec,
+      fiveBuckets,
+      previousFiveBuckets: fiveBuckets,
+      quotations: emptyQuotations,
+      previousQuotations: emptyQuotations,
+      filteredFinancial: {
+        recognizedBillingCents: 0,
+        billedTitlesCount: 0,
+        effectiveReceiptsCents: 0,
+        effectivePaymentsCents: 0,
+        cashResultCents: 0,
+        openReceivablesCents: 0,
+        overdueReceivablesCents: 0,
+        dataBasis: 'indisponivel',
+      },
+      previousFilteredFinancial: {
+        recognizedBillingCents: 0,
+        effectiveReceiptsCents: 0,
+        cashResultCents: 0,
+        dataBasis: 'indisponivel',
+      },
+      filteredClinicalProduction: {
+        productionCents: 0,
+        completedCount: 0,
+        dataBasis: 'indisponivel',
+      },
+      previousFilteredClinicalProduction: {
+        productionCents: 0,
+        completedCount: 0,
+        dataBasis: 'indisponivel',
+      },
+      partnerVsRemuneration: emptyPartner,
+      previousPartnerVsRemuneration: emptyPartner,
+      profitability: {
+        estimatedMarginPercent: null,
+        estimatedBasis: 'indisponivel',
+        actualOperationalMarginPercent: null,
+        actualBasis: 'indisponivel',
+        actualReceiptsCents: 0,
+        actualOperationalPaymentsCents: 0,
+        actualExecutionProductionCents: 0,
+        actualExecutionMaterialCostCents: 0,
+        actualExecutionNetAfterMaterialsCents: null,
+        methodologyNote: invalidMsg,
+      },
+      insurance: emptyInsurance,
+      acquisitionChannels: [],
+      cardsById: invalidCards,
+    };
+  }
+
   const { previousStart, previousEnd } = computePreviousComparisonPeriod(periodStart, periodEnd);
   const prevFilters: AnalyticsGlobalFilters = {
     ...filters,
@@ -953,7 +1285,6 @@ export function computeExecutiveDashboardModel(params: {
     periodEnd: previousEnd,
   };
 
-  const sectionPermissions = resolveDashboardSectionPermissions(effectivePermissions);
   const exec = computeExecutiveKpiSnapshot(snapshot, filters, todayIso);
   const fiveBuckets = computeFiveBucketFinancialReconciliation(
     snapshot,
@@ -1441,6 +1772,7 @@ export function computeExecutiveDashboardModel(params: {
 
   return {
     filters,
+    periodValidation,
     previousPeriodStart: previousStart,
     previousPeriodEnd: previousEnd,
     sectionPermissions,

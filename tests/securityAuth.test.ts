@@ -488,6 +488,10 @@ describe('Pacote 016 — Segurança, Autenticação, Sessões, RBAC, Multi-Tenan
       DATABASE_URL: 'postgres://healthtech_app:demo@127.0.0.1:5432/healthtech_prod',
       ENABLE_LOCAL_DEV_DATA_API: 'true',
       SERVER_DEV_TENANT_ORG_ID: ORG_A,
+      TURNSTILE_ENABLED: 'true',
+      TURNSTILE_SITE_KEY: '0x4AAAAAA_PROD_SITEKEY_TEST10',
+      TURNSTILE_SECRET_KEY: '0x4AAAAAA_PROD_SECRETKEY_TEST10',
+      TURNSTILE_EXPECTED_HOSTNAMES: 'app.clinorbe.example.com',
     });
     const { app: prodApp } = createHealthTechApp({
       config: prodConfig,

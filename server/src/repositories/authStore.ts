@@ -7,9 +7,11 @@ import type {
   PermissionCode,
   RoleCode,
   SecurityAuditEvent,
+  TurnstileAction,
   UserIdentityPublic,
 } from '../../../shared/authContracts';
 import type { DatabaseHandle } from '../database/pool';
+import type { TurnstileReplayStore } from '../security/turnstileService';
 
 // ============================================================================
 // HEALTHTECH — REPOSITÓRIO DE IDENTIDADE, SESSÕES, RBAC E AUDITORIA (V0.9.1+)
@@ -60,7 +62,7 @@ export interface StoredOrganizationBasic {
   status: 'active' | 'suspended' | 'archived';
 }
 
-export interface AuthPersistenceStore {
+export interface AuthPersistenceStore extends TurnstileReplayStore {
   readonly engine: 'postgresql' | 'in_memory_test_only';
 
   findUserByEmail(emailNormalized: string): Promise<StoredUserRecord | null>;
@@ -119,6 +121,11 @@ export class InMemoryAuthStore implements AuthPersistenceStore {
   readonly sessions = new Map<string, StoredSessionRecord>();
   readonly resetTokens = new Map<string, StoredPasswordResetTokenRecord>();
   readonly securityEvents: SecurityAuditEvent[] = [];
+  readonly consumedTurnstileDigests = new Map<
+    string,
+    { action: TurnstileAction; reservedAt: string; expiresAt: string }
+  >();
+  private readonly maxReplayEntries = 10_000;
 
   seedOrganization(org: StoredOrganizationBasic): void {
     this.organizations.set(org.id, { ...org });
@@ -352,6 +359,50 @@ export class InMemoryAuthStore implements AuthPersistenceStore {
       .filter((e) => e.organizationId === organizationId)
       .slice(0, limit)
       .map((e) => ({ ...e }));
+  }
+
+  async reserveTurnstileTokenDigest(input: {
+    tokenDigest: string;
+    action: TurnstileAction;
+    reservedAt: string;
+    expiresAt: string;
+  }): Promise<boolean> {
+    // Operação síncrona antes de qualquer await para garantir atomicidade em concorrência
+    if (this.consumedTurnstileDigests.has(input.tokenDigest)) {
+      return false;
+    }
+    if (this.consumedTurnstileDigests.size >= this.maxReplayEntries) {
+      this.pruneExpiredTurnstileTokensSync(input.reservedAt);
+      if (this.consumedTurnstileDigests.size >= this.maxReplayEntries) {
+        // Evicta a entrada mais antiga apenas se ainda acima do teto após expiração
+        const oldestKey = this.consumedTurnstileDigests.keys().next().value;
+        if (oldestKey) {
+          this.consumedTurnstileDigests.delete(oldestKey);
+        }
+      }
+    }
+    this.consumedTurnstileDigests.set(input.tokenDigest, {
+      action: input.action,
+      reservedAt: input.reservedAt,
+      expiresAt: input.expiresAt,
+    });
+    return true;
+  }
+
+  private pruneExpiredTurnstileTokensSync(nowIso: string): number {
+    const nowMs = Date.parse(nowIso);
+    let removed = 0;
+    for (const [digest, entry] of this.consumedTurnstileDigests.entries()) {
+      if (Date.parse(entry.expiresAt) <= nowMs) {
+        this.consumedTurnstileDigests.delete(digest);
+        removed += 1;
+      }
+    }
+    return removed;
+  }
+
+  async pruneExpiredTurnstileTokens(nowIso: string): Promise<number> {
+    return this.pruneExpiredTurnstileTokensSync(nowIso);
   }
 }
 
@@ -942,5 +993,37 @@ export class PostgresAuthStore implements AuthPersistenceStore {
       source: 'api_v1',
       reasonCode: r.reason_code ?? undefined,
     }));
+  }
+
+  async reserveTurnstileTokenDigest(input: {
+    tokenDigest: string;
+    action: TurnstileAction;
+    reservedAt: string;
+    expiresAt: string;
+  }): Promise<boolean> {
+    const pool = this.requirePool();
+    const res = await pool.query(
+      `INSERT INTO turnstile_consumed_tokens (token_digest, action, reserved_at, expires_at)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (token_digest) DO NOTHING
+       RETURNING token_digest`,
+      [input.tokenDigest, input.action, input.reservedAt, input.expiresAt]
+    );
+    return (res.rowCount ?? 0) === 1;
+  }
+
+  async pruneExpiredTurnstileTokens(nowIso: string): Promise<number> {
+    const pool = this.requirePool();
+    const res = await pool.query(
+      `DELETE FROM turnstile_consumed_tokens
+       WHERE token_digest IN (
+         SELECT token_digest
+         FROM turnstile_consumed_tokens
+         WHERE expires_at <= $1
+         LIMIT 500
+       )`,
+      [nowIso]
+    );
+    return res.rowCount ?? 0;
   }
 }

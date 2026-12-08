@@ -1,5 +1,6 @@
 import type {
   AuthMePayload,
+  BotProtectionPublicConfig,
   CustomRoleDefinition,
   MfaStatusPayload,
   OrganizationMembershipPublic,
@@ -23,10 +24,24 @@ import {
 // ============================================================================
 
 export const backendAuthClient = {
-  async login(email: string, password: string): Promise<ApiClientResult<AuthMePayload>> {
+  async getBotProtectionConfig(): Promise<ApiClientResult<BotProtectionPublicConfig>> {
+    return apiRequest<BotProtectionPublicConfig>('/auth/bot-protection', {
+      method: 'GET',
+    });
+  },
+
+  async login(
+    email: string,
+    password: string,
+    turnstileToken?: string
+  ): Promise<ApiClientResult<AuthMePayload>> {
+    const body: Record<string, string> = { email, password };
+    if (turnstileToken !== undefined) {
+      body.turnstileToken = turnstileToken;
+    }
     const res = await apiRequest<AuthMePayload>('/auth/login', {
       method: 'POST',
-      body: { email, password },
+      body,
     });
     if (res.ok && res.data?.csrfToken) {
       setInMemoryCsrfToken(res.data.csrfToken);
@@ -80,22 +95,34 @@ export const backendAuthClient = {
     return res;
   },
 
-  async requestPasswordReset(email: string): Promise<ApiClientResult<PasswordResetRequestResult>> {
+  async requestPasswordReset(
+    email: string,
+    turnstileToken?: string
+  ): Promise<ApiClientResult<PasswordResetRequestResult>> {
+    const body: Record<string, string> = { email };
+    if (turnstileToken !== undefined) {
+      body.turnstileToken = turnstileToken;
+    }
     return apiRequest<PasswordResetRequestResult>('/auth/password-reset/request', {
       method: 'POST',
-      body: { email },
+      body,
     });
   },
 
   async confirmPasswordReset(
     token: string,
-    newPassword: string
+    newPassword: string,
+    turnstileToken?: string
   ): Promise<ApiClientResult<{ passwordUpdated: true; revokedSessionsCount: number }>> {
+    const body: Record<string, string> = { token, newPassword };
+    if (turnstileToken !== undefined) {
+      body.turnstileToken = turnstileToken;
+    }
     return apiRequest<{ passwordUpdated: true; revokedSessionsCount: number }>(
       '/auth/password-reset/confirm',
       {
         method: 'POST',
-        body: { token, newPassword },
+        body,
       }
     );
   },

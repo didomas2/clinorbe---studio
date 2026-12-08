@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   Activity,
+  AlertTriangle,
   BarChart3,
   Bell,
   CalendarClock,
@@ -10,6 +11,7 @@ import {
   Target,
   Wallet,
 } from 'lucide-react';
+import { validateDashboardPeriodRange } from '@/src/domain/analytics/executiveDashboardRules';
 import {
   buildOperationalAlerts,
   runManagerialDiagnostics,
@@ -18,7 +20,7 @@ import { computeExecutiveKpiSnapshot } from '@/src/domain/analytics/kpiCatalogAn
 import { APP_VERSION_LABEL } from '@/shared/version';
 import { ModuleBackendUnavailableBanner } from '@/src/components/ui/ModuleBackendUnavailableBanner';
 import { useClinicData } from '@/src/hooks/useClinicData';
-import { addDaysToIsoDate, getTodayIsoDate, isValidCivilDate } from '@/src/lib/date';
+import { addDaysToIsoDate, getTodayIsoDate } from '@/src/lib/date';
 import { getPersistenceMode, isBackendPersistenceMode } from '@/src/lib/persistenceMode';
 import type { AnalyticsGlobalFilters } from '@/src/types/analytics';
 import { AnalyticsAlertsTab } from './AnalyticsAlertsTab';
@@ -74,19 +76,29 @@ export function AnalyticsPage() {
     return valid ? valid.id : 'indicadores';
   }, [tab]);
 
-  const safeFilters: AnalyticsGlobalFilters = useMemo(() => {
-    const validStart = isValidCivilDate(periodStart) ? periodStart : addDaysToIsoDate(todayIso, -29);
-    const validEnd = isValidCivilDate(periodEnd) ? periodEnd : todayIso;
-    const orderedStart = validStart <= validEnd ? validStart : validEnd;
-    const orderedEnd = validStart <= validEnd ? validEnd : validStart;
+  const periodValidation = useMemo(
+    () =>
+      validateDashboardPeriodRange({
+        preset: 'custom',
+        customStart: periodStart,
+        customEnd: periodEnd,
+        todayIso,
+      }),
+    [periodStart, periodEnd, todayIso]
+  );
+
+  const safeFilters: AnalyticsGlobalFilters | null = useMemo(() => {
+    if (!periodValidation.valid || !periodValidation.periodStart || !periodValidation.periodEnd) {
+      return null;
+    }
     return {
-      periodStart: orderedStart,
-      periodEnd: orderedEnd,
+      periodStart: periodValidation.periodStart,
+      periodEnd: periodValidation.periodEnd,
       professionalId: professionalId || 'all',
       careStructureProfileId: careStructureProfileId || 'all',
       specialty: specialty || 'all',
     };
-  }, [periodStart, periodEnd, professionalId, careStructureProfileId, specialty, todayIso]);
+  }, [periodValidation, professionalId, careStructureProfileId, specialty]);
 
   const specialties = useMemo(() => {
     if (!snapshot) return [];
@@ -101,7 +113,7 @@ export function AnalyticsPage() {
   }, [snapshot]);
 
   const execSnapshot = useMemo(() => {
-    if (!snapshot) return null;
+    if (!snapshot || !safeFilters) return null;
     return computeExecutiveKpiSnapshot(snapshot, safeFilters, todayIso);
   }, [snapshot, safeFilters, todayIso]);
 
@@ -111,11 +123,11 @@ export function AnalyticsPage() {
   }, [snapshot, todayIso]);
 
   const diagnostics = useMemo(() => {
-    if (!snapshot || !execSnapshot) return null;
+    if (!snapshot || !execSnapshot || !safeFilters) return null;
     return runManagerialDiagnostics(snapshot, safeFilters, todayIso, execSnapshot);
   }, [snapshot, safeFilters, todayIso, execSnapshot]);
 
-  if (!snapshot || !execSnapshot || !diagnostics) return null;
+  if (!snapshot) return null;
 
   const unreadAlertsCount = alerts.filter((a) => !a.isRead).length;
 
@@ -218,25 +230,38 @@ export function AnalyticsPage() {
       </div>
 
       {/* Global Filters Bar */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 print:hidden">
-        <div>
-          <label className="block text-[11px] font-medium text-[#64748B] mb-1">Data inicial</label>
-          <input
-            type="date"
-            value={periodStart}
-            onChange={(e) => setPeriodStart(e.target.value)}
-            className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white text-[#172B3A]"
-          />
-        </div>
-        <div>
-          <label className="block text-[11px] font-medium text-[#64748B] mb-1">Data final</label>
-          <input
-            type="date"
-            value={periodEnd}
-            onChange={(e) => setPeriodEnd(e.target.value)}
-            className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white text-[#172B3A]"
-          />
-        </div>
+      <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3 print:hidden">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          <div>
+            <label className="block text-[11px] font-medium text-[#64748B] mb-1">Data inicial</label>
+            <input
+              type="date"
+              value={periodStart}
+              aria-invalid={Boolean(periodValidation.fieldErrors?.start)}
+              onChange={(e) => setPeriodStart(e.target.value)}
+              className={`w-full px-2.5 py-1.5 text-xs border rounded-lg bg-white text-[#172B3A] ${
+                periodValidation.fieldErrors?.start ? 'border-rose-400 bg-rose-50/40' : 'border-slate-200'
+              }`}
+            />
+            {periodValidation.fieldErrors?.start && (
+              <p className="text-[11px] text-rose-700 mt-1">{periodValidation.fieldErrors.start}</p>
+            )}
+          </div>
+          <div>
+            <label className="block text-[11px] font-medium text-[#64748B] mb-1">Data final</label>
+            <input
+              type="date"
+              value={periodEnd}
+              aria-invalid={Boolean(periodValidation.fieldErrors?.end)}
+              onChange={(e) => setPeriodEnd(e.target.value)}
+              className={`w-full px-2.5 py-1.5 text-xs border rounded-lg bg-white text-[#172B3A] ${
+                periodValidation.fieldErrors?.end ? 'border-rose-400 bg-rose-50/40' : 'border-slate-200'
+              }`}
+            />
+            {periodValidation.fieldErrors?.end && (
+              <p className="text-[11px] text-rose-700 mt-1">{periodValidation.fieldErrors.end}</p>
+            )}
+          </div>
         <div>
           <label className="block text-[11px] font-medium text-[#64748B] mb-1">Profissional</label>
           <select
@@ -290,6 +315,25 @@ export function AnalyticsPage() {
             ))}
           </select>
         </div>
+        </div>
+        {!periodValidation.valid && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-900"
+          >
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-rose-700 shrink-0 mt-0.5" />
+              <p>{periodValidation.errorMessage}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => applyPreset(30)}
+              className="px-2.5 py-1 rounded-md border border-rose-300 bg-white text-[11px] font-medium text-rose-800 hover:bg-rose-100/60 cursor-pointer shrink-0"
+            >
+              Restaurar últimos 30 dias
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Navigation Tabs */}
@@ -324,29 +368,52 @@ export function AnalyticsPage() {
 
       {/* Active Tab Content */}
       <div>
-        {activeTab === 'indicadores' && <AnalyticsIndicatorsTab exec={execSnapshot} />}
-        {activeTab === 'organizacao' && (
-          <AnalyticsOrganizationTab snapshot={snapshot} todayIso={todayIso} />
+        {!periodValidation.valid &&
+        (activeTab === 'indicadores' ||
+          activeTab === 'produtividade' ||
+          activeTab === 'financeiro' ||
+          activeTab === 'relatorios' ||
+          activeTab === 'diagnostico') ? (
+          <div
+            role="status"
+            className="bg-white border border-rose-200 rounded-xl p-6 text-center space-y-2"
+          >
+            <p className="text-sm font-semibold text-[#142D40]">
+              Corrija o período selecionado para visualizar os indicadores
+            </p>
+            <p className="text-xs text-[#64748B]">{periodValidation.errorMessage}</p>
+          </div>
+        ) : (
+          <>
+            {activeTab === 'indicadores' && execSnapshot && (
+              <AnalyticsIndicatorsTab exec={execSnapshot} />
+            )}
+            {activeTab === 'organizacao' && (
+              <AnalyticsOrganizationTab snapshot={snapshot} todayIso={todayIso} />
+            )}
+            {activeTab === 'produtividade' && execSnapshot && (
+              <AnalyticsProductivityTab productivity={execSnapshot.productivity} />
+            )}
+            {activeTab === 'financeiro' && execSnapshot && (
+              <AnalyticsFinancialTab fin={execSnapshot.financialIntelligence} />
+            )}
+            {activeTab === 'metas' && (
+              <AnalyticsGoalsTab snapshot={snapshot} todayIso={todayIso} onRefresh={refresh} />
+            )}
+            {activeTab === 'alertas' && <AnalyticsAlertsTab alerts={alerts} onRefresh={refresh} />}
+            {activeTab === 'relatorios' && safeFilters && (
+              <AnalyticsReportsTab
+                snapshot={snapshot}
+                filters={safeFilters}
+                todayIso={todayIso}
+                onRefresh={refresh}
+              />
+            )}
+            {activeTab === 'diagnostico' && diagnostics && (
+              <AnalyticsDiagnosticsTab diagnostics={diagnostics} />
+            )}
+          </>
         )}
-        {activeTab === 'produtividade' && (
-          <AnalyticsProductivityTab productivity={execSnapshot.productivity} />
-        )}
-        {activeTab === 'financeiro' && (
-          <AnalyticsFinancialTab fin={execSnapshot.financialIntelligence} />
-        )}
-        {activeTab === 'metas' && (
-          <AnalyticsGoalsTab snapshot={snapshot} todayIso={todayIso} onRefresh={refresh} />
-        )}
-        {activeTab === 'alertas' && <AnalyticsAlertsTab alerts={alerts} onRefresh={refresh} />}
-        {activeTab === 'relatorios' && (
-          <AnalyticsReportsTab
-            snapshot={snapshot}
-            filters={safeFilters}
-            todayIso={todayIso}
-            onRefresh={refresh}
-          />
-        )}
-        {activeTab === 'diagnostico' && <AnalyticsDiagnosticsTab diagnostics={diagnostics} />}
       </div>
     </div>
   );

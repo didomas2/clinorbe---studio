@@ -91,11 +91,19 @@ function diffDaysInclusive(startIso: string, endIso: string): number {
 export function computePreviousComparisonPeriod(
   periodStart: string,
   periodEnd: string
-): { previousStart: string; previousEnd: string; durationDays: number } {
+): { previousStart: string; previousEnd: string; durationDays: number; isValid: boolean } {
+  if (!isValidCivilDate(periodStart) || !isValidCivilDate(periodEnd) || periodStart > periodEnd) {
+    return {
+      previousStart: '',
+      previousEnd: '',
+      durationDays: 0,
+      isValid: false,
+    };
+  }
   const durationDays = diffDaysInclusive(periodStart, periodEnd);
   const previousEnd = addDaysToIsoDate(periodStart, -1);
   const previousStart = addDaysToIsoDate(periodStart, -durationDays);
-  return { previousStart, previousEnd, durationDays };
+  return { previousStart, previousEnd, durationDays, isValid: true };
 }
 
 export interface KpiCatalogDefinition {
